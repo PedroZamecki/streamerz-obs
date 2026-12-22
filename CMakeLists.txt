@@ -3,6 +3,9 @@ project(streamerz-obs LANGUAGES CXX)
 
 # The release's version (scripts/version.sh). Local builds say so.
 set(STREAMERZ_RELEASE "0.0.0" CACHE STRING "Version of this build")
+if(NOT STREAMERZ_RELEASE MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "STREAMERZ_RELEASE is not a version: ${STREAMERZ_RELEASE}")
+endif()
 option(STREAMERZ_OBS_SDK "Build against the pinned release headers, no OBS needed" OFF)
 option(STREAMERZ_OBS_TEST "Build the isolated libobs tests (Linux, X11)" OFF)
 
@@ -19,9 +22,7 @@ endif()
 # Names this exact build: Streamerz compares the one OBS loaded with the one it installed.
 set(identity "${STREAMERZ_RELEASE}${libobs_VERSION}")
 foreach(source ${sources} src/streamerz.h)
-  file(READ "${source}" text)
-  string(REPLACE "\r\n" "\n" text "${text}")
-  string(SHA256 hash "${text}")
+  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source}" hash)
   string(APPEND identity "${hash}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
 endforeach()
