@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Commit messages
+        run: scripts/commits.sh "origin/${{ github.base_ref }}..${{ github.event.pull_request.head.sha }}"
+      - name: Scripts
+        run: |
+          shellcheck scripts/*.sh .githooks/*
+          python3 -m unittest discover -s tests -v
+
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      version: 0.0.0
+
+  # Runs the module inside a real, isolated libobs with software rendering.
+  libobs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo add-apt-repository -y ppa:obsproject/obs-studio
+          sudo apt-get install -y --no-install-recommends obs-studio libsimde-dev libx11-dev xvfb libgl1-mesa-dri
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_TEST=ON
+      - run: cmake --build build --parallel
+      - run: xvfb-run -a ctest --test-dir build --output-on-failure --timeout 60
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+
+  # The one check main requires, so jobs can change without touching the repository's rules.
+  ci-ok:
+    needs: [rules, build, libobs]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}

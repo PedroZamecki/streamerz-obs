@@ -1,0 +1,61 @@
+name: release
+
+# Every merge to main releases a version when its commits call for one (feat, fix, perf or a breaking
+# change). Streamerz finds it by itself.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: version
+        run: |
+          version="$(scripts/version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "${version:-Nothing to release}" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: version
+    if: needs.version.outputs.version != ''
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds the signing key, for main only.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: python3 scripts/component.py dist "$VERSION"
+      - run: scripts/sign.sh dist
+        env:
+          COMPONENT_SIGNING_KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}
+      # A draft until every file is up: nobody sees half a release.
+      - run: |
+          gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" --title "Streamerz OBS module $VERSION" --generate-notes
+          gh release edit "v$VERSION" --draft=false --latest

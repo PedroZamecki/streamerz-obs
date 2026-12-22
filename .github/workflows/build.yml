@@ -1,0 +1,46 @@
+name: build
+
+# Compiles the module for Linux and Windows against the pinned OBS headers. Used by ci and release.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # The oldest runner: a module built on a new glibc doesn't load on older systems.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
+      - run: cmake --build build --parallel
+      - run: |
+          mkdir dist
+          strip --strip-unneeded -o dist/streamerz-obs-linux-x86_64.so build/streamerz-obs.so
+          cp build/build-id dist/build-id-linux
+          cp build/minimum-obs dist/minimum-obs-linux
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist, if-no-files-found: error }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64 -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
+      - run: cmake --build build --config Release --parallel
+      - shell: bash
+        run: |
+          mkdir dist
+          cp build/Release/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
+          cp build/build-id dist/build-id-windows
+          cp build/minimum-obs dist/minimum-obs-windows
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist, if-no-files-found: error }
