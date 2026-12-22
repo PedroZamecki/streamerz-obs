@@ -6,7 +6,7 @@
 
 namespace streamerz {
 // What this build answers, so Streamerz can ask before it relies on a request.
-constexpr int VERSION = 2;
+constexpr int VERSION = 3;
 
 // One source profiling sample (profiler.cpp).
 void profile_begin(obs_data_t *in, obs_data_t *out, void *);
@@ -16,4 +16,15 @@ void profile_stop();
 // Aitum Vertical's own scene links (links.cpp).
 void scene_links(obs_data_t *in, obs_data_t *out, void *);
 void scene_link(obs_data_t *in, obs_data_t *out, void *);
+
+// A scene's picture in shared memory (view.cpp).
+void view_open(obs_data_t *in, obs_data_t *out, void *);
+void view_close(obs_data_t *in, obs_data_t *out, void *);
+void view_stop();
+
+// OBS's own window: Aitum's lists and the transitions (window.cpp).
+void aitum_refresh(obs_data_t *in, obs_data_t *out, void *);
+void transitions(obs_data_t *in, obs_data_t *out, void *);
+void transition_set(obs_data_t *in, obs_data_t *out, void *);
+void transition_remove(obs_data_t *in, obs_data_t *out, void *);
 } // namespace streamerz

@@ -9,14 +9,16 @@ endif()
 option(STREAMERZ_OBS_SDK "Build against the pinned release headers, no OBS needed" OFF)
 option(STREAMERZ_OBS_TEST "Build the isolated libobs tests (Linux, X11)" OFF)
 
-set(sources module.cpp profiler.cpp links.cpp)
+set(sources module.cpp profiler.cpp links.cpp view.cpp window.cpp)
 list(TRANSFORM sources PREPEND src/)
 add_library(streamerz-obs MODULE ${sources})
 if(STREAMERZ_OBS_SDK)
   include(cmake/release-sdk.cmake)
 else()
   find_package(libobs REQUIRED)
-  target_link_libraries(streamerz-obs PRIVATE OBS::libobs)
+  find_package(obs-frontend-api REQUIRED)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets)
+  target_link_libraries(streamerz-obs PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
 endif()
 
 # Names this exact build: Streamerz compares the one OBS loaded with the one it installed.

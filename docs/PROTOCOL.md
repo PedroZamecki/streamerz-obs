@@ -6,12 +6,18 @@ both sides.
 
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
-| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt` |
+| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view` and `transitions` (3 on) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
 | `scene_link` | 2 | `sceneUuid`, `width`, `height`, `scene` | `state`, `scene` |
 | `scene_adopt` | 2 | the same | the same, and refuses to replace a different link |
+| `view_open` | 3 | `sceneUuid`, `maxEdge` | `state`, `name`, `width`, `height`, `stride` |
+| `view_close` | 3 | `name` | `state` |
+| `aitum_refresh` | 3 | | `state`, `changed` |
+| `transitions` | 3 | | `state`, `transitions` |
+| `transition_set` | 3 | `name`, `kind`, `settings` | `state` and the transition |
+| `transition_remove` | 3 | `name` | `state` |
 
 ## States
 
@@ -22,9 +28,13 @@ both sides.
 | `unsupported` | This OBS has no canvases |
 | `no_scene` | The scene isn't on the main canvas |
 | `no_vertical` | No scene of that name on a vertical canvas of that size |
-| `conflict` | `scene_adopt` found a different link and kept it |
+| `conflict` | `scene_adopt` found a different link and kept it. The transition is another kind, or one of OBS's own |
+| `no_list` | Aitum Vertical has no scene list in this OBS |
+| `no_transition` | No transition of that name, and no `kind` to make one |
 | `failed` | OBS didn't take the change |
 | `busy`, `empty`, `expired` | Profile: someone else is sampling, nothing was measured, or the token is old |
+| `busy` | Too many views are open, or a transition can't be removed while live or recording |
+| `expired` | The view closed already |
 
 ## Profile
 
@@ -45,3 +55,38 @@ that, on OBS's UI thread, where Aitum does too.
 - `scene_link` sets one, or removes it when `scene` is empty. It answers with the link OBS now holds. Links to
   other canvas sizes are kept.
 - They need OBS built with canvases (31 or newer), else `links` and `adopt` are false in `version`.
+
+## Views
+
+`view_open` gives the picture of a scene as OBS draws it, on any canvas, for a program on the same computer. It is
+drawn on the graphics card at `maxEdge` pixels (32 to 1920) on its longest side and copied into shared memory:
+`name` for `shm_open` on Linux (only the same user can open it), or for `OpenFileMapping` on Windows.
+
+| Offset | What |
+| --- | --- |
+| 0 | `uint32` magic `0x57565A53`, width, height, stride |
+| 16 | `uint64` `want`, written by the reader |
+| 24 | `uint64` `seq`, the number of the newest picture |
+| 64 | two pictures of `stride * height` bytes, BGRA. Picture `seq` is in the half `seq % 2` |
+
+Adding one to `want` asks for one picture, ready two frames later. Nothing is drawn unless it is asked for. A
+reader that asks again while it copies may check `seq` afterwards: when it went up by more than one, the copy may
+mix two pictures. After two seconds without being asked the scene no longer counts as shown (a browser source may
+stop), and after thirty the view closes and its memory is gone. At most six views are open.
+
+## Transitions
+
+- `transitions` lists them: `name`, `uuid`, `kind`, `configurable` and `settings`.
+- `transition_set` changes the settings of one, keeping those not sent, or adds it when `kind` is given and the name
+  is free. A stinger is `obs_stinger_transition`, with OBS's own settings: `path`, `transition_point`, `tp_type`
+  (0: milliseconds, 1: frames), `preload`, `hw_decode`, `enable_monitoring`, `audio_fade_style`.
+- The picked transition stays the streamer's. Picking one, its duration and a scene's own transition are
+  obs-websocket's: `SetCurrentSceneTransition`, `SetCurrentSceneTransitionDuration`,
+  `SetSceneSceneTransitionOverride`.
+- OBS has no function for adding or removing one, so its window's own steps are run, without the dialogs. An OBS
+  without them answers `unsupported`.
+
+## Aitum Vertical's lists
+
+Aitum hears of a scene only when it makes, loads or loses it. After making or renaming one on its canvas,
+`aitum_refresh` brings its lists up to date: `changed` is how many rows did.

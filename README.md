@@ -7,6 +7,10 @@ obs-websocket alone can. It answers a few requests on the connection Streamerz a
 - **Scene links that OBS switches itself.** With Aitum Vertical, a link between a main scene and a
   vertical one is written as Aitum's own, so the vertical canvas changes with the main scene, with no
   wait, even with Streamerz closed.
+- **OBS's own picture on the Stream page.** The scene as OBS already drew it, in shared memory, instead of
+  drawing the overlays a second time.
+- **Transitions.** Adds, changes and removes stingers and other transitions, which obs-websocket can't.
+- **Aitum's scene list, up to date.** Vertical scenes made in Streamerz show there at once.
 - **Finding expensive sources.** A one-second profile of what OBS spends on each source and filter.
 
 It needs a 64-bit OBS 32 or 33 on Windows or Linux.
@@ -27,7 +31,7 @@ To remove it, close OBS and delete the `streamerz-obs` folder. Links already wri
 
 ## Build
 
-You need CMake, a C++17 compiler and, on Linux, the SIMDe headers.
+You need CMake, a C++17 compiler Qt 6 (OBS's own version or older) and, on Linux, the SIMDe headers.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON   # pinned OBS headers, as releases

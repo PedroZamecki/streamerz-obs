@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev qt6-base-dev libgl-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
       - run: cmake --build build --parallel
       - run: |

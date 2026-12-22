@@ -11,6 +11,8 @@ void version(obs_data_t *, obs_data_t *out, void *)
     obs_data_set_string(out, "build", STREAMERZ_BUILD);
     obs_data_set_string(out, "release", STREAMERZ_RELEASE);
     obs_data_set_bool(out, "profiling", true);
+    obs_data_set_bool(out, "view", true);
+    obs_data_set_bool(out, "transitions", true);
 #if LIBOBS_API_MAJOR_VER >= 31
     obs_data_set_bool(out, "links", true);
     obs_data_set_bool(out, "adopt", true);
@@ -33,12 +35,27 @@ bool obs_module_load()
 void obs_module_post_load()
 {
     auto vendor = obs_websocket_register_vendor("streamerz");
-    const bool ok = vendor && obs_websocket_vendor_register_request(vendor, "version", version, nullptr) &&
-                    obs_websocket_vendor_register_request(vendor, "profile_begin", streamerz::profile_begin, nullptr) &&
-                    obs_websocket_vendor_register_request(vendor, "profile_read", streamerz::profile_read, nullptr) &&
-                    obs_websocket_vendor_register_request(vendor, "scene_links", streamerz::scene_links, nullptr) &&
-                    obs_websocket_vendor_register_request(vendor, "scene_adopt", streamerz::scene_link, vendor) &&
-                    obs_websocket_vendor_register_request(vendor, "scene_link", streamerz::scene_link, nullptr);
+    const struct {
+        const char *name;
+        obs_websocket_request_callback_function answer;
+        void *param;
+    } requests[] = {
+        {"version", version, nullptr},
+        {"profile_begin", streamerz::profile_begin, nullptr},
+        {"profile_read", streamerz::profile_read, nullptr},
+        {"scene_links", streamerz::scene_links, nullptr},
+        {"scene_adopt", streamerz::scene_link, vendor},
+        {"scene_link", streamerz::scene_link, nullptr},
+        {"view_open", streamerz::view_open, nullptr},
+        {"view_close", streamerz::view_close, nullptr},
+        {"aitum_refresh", streamerz::aitum_refresh, nullptr},
+        {"transitions", streamerz::transitions, nullptr},
+        {"transition_set", streamerz::transition_set, nullptr},
+        {"transition_remove", streamerz::transition_remove, nullptr},
+    };
+    bool ok = vendor != nullptr;
+    for (const auto &r : requests)
+        ok = ok && obs_websocket_vendor_register_request(vendor, r.name, r.answer, r.param);
     if (!ok)
         blog(LOG_WARNING, "Streamerz could not register with obs-websocket");
 }
@@ -46,4 +63,5 @@ void obs_module_post_load()
 void obs_module_unload()
 {
     streamerz::profile_stop();
+    streamerz::view_stop();
 }

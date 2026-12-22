@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 # The vendor requests this release answers, and the oldest Streamerz that knows them.
-PROTOCOL = {"min": 2, "max": 2}
+PROTOCOL = {"min": 2, "max": 3}
 DESKTOP = "1.16.0"
 # OBS keeps its module interface within a major version; newer ones are added once tried.
 OBS_MAX_MAJOR = 33
