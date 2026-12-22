@@ -15,7 +15,8 @@ set(headers "${sdk}/obs-studio-${libobs_VERSION}/libobs")
 set(OBS_RELEASE_CANDIDATE 0)
 set(OBS_BETA 0)
 configure_file("${headers}/obsconfig.h.in" "${sdk}/obsconfig.h")
-target_include_directories(streamerz-obs PRIVATE "${headers}" "${sdk}")
+# SYSTEM: warnings are for our code, not for OBS's headers.
+target_include_directories(streamerz-obs SYSTEM PRIVATE "${headers}" "${sdk}")
 if(MSVC)
   # Import only the OBS functions used by the module. Never ship a copy of obs.dll.
   execute_process(COMMAND "${CMAKE_AR}" /NOLOGO /MACHINE:X64
