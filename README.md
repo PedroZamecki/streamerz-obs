@@ -1,0 +1,46 @@
+# Streamerz OBS module
+
+An optional OBS Studio module that gives [Streamerz](https://github.com/PedroZamecki/streamerz) more than
+obs-websocket alone can. It answers a few requests on the connection Streamerz already has (the
+`streamerz` vendor of obs-websocket), opens no port and does nothing until it is asked.
+
+- **Scene links that OBS switches itself.** With Aitum Vertical, a link between a main scene and a
+  vertical one is written as Aitum's own, so the vertical canvas changes with the main scene, with no
+  wait, even with Streamerz closed.
+- **Finding expensive sources.** A one-second profile of what OBS spends on each source and filter.
+
+It needs a 64-bit OBS 32 or 33 on Windows or Linux.
+
+## Install
+
+Streamerz downloads, checks and installs it for you: **Settings > Add-ons**. It asks first, keeps a copy
+of what it replaces and never closes OBS.
+
+By hand, with OBS closed, put the file of the [latest release](../../releases/latest) in:
+
+| System | Folder |
+| --- | --- |
+| Linux | `~/.config/obs-studio/plugins/streamerz-obs/bin/64bit/streamerz-obs.so` |
+| Windows | `%ProgramData%\obs-studio\plugins\streamerz-obs\bin\64bit\streamerz-obs.dll` |
+
+To remove it, close OBS and delete the `streamerz-obs` folder. Links already written stay in OBS.
+
+## Build
+
+You need CMake, a C++17 compiler and, on Linux, the SIMDe headers.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON   # pinned OBS headers, as releases
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_TEST=ON  # the OBS installed here, with tests
+cmake --build build
+env -u WAYLAND_DISPLAY LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ctest --test-dir build --output-on-failure
+```
+
+The tests run the module inside an isolated libobs, never in your OBS.
+
+The requests are described in [docs/PROTOCOL.md](docs/PROTOCOL.md). How changes are made and released is in
+[AGENTS.md](AGENTS.md).
+
+## License
+
+GPL-2.0-or-later, as OBS Studio. See [LICENSE](LICENSE).
