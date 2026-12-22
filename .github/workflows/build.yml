@@ -32,12 +32,15 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        # PowerShell cuts an argument like -DX=1.0.0 at its first dot.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -A x64 -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
       - run: cmake --build build --config Release --parallel
-      - shell: bash
-        run: |
+      - run: |
           mkdir dist
           cp build/Release/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
           cp build/build-id dist/build-id-windows

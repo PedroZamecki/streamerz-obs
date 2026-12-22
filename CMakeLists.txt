@@ -3,6 +3,9 @@ project(streamerz-obs LANGUAGES CXX)
 
 # The release's version (scripts/version.sh). Local builds say so.
 set(STREAMERZ_RELEASE "0.0.0" CACHE STRING "Version of this build")
+if(NOT STREAMERZ_RELEASE MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "STREAMERZ_RELEASE is not a version: ${STREAMERZ_RELEASE}")
+endif()
 option(STREAMERZ_OBS_SDK "Build against the pinned release headers, no OBS needed" OFF)
 option(STREAMERZ_OBS_TEST "Build the isolated libobs tests (Linux, X11)" OFF)
 
