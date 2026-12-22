@@ -29,6 +29,17 @@ jobs:
     with:
       version: 0.0.0
 
+  # What a release would hold, all but the signature.
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: python3 scripts/component.py dist 0.0.0 && cat dist/component.json
+
   # Runs the module inside a real, isolated libobs with software rendering.
   libobs:
     runs-on: ubuntu-24.04
@@ -46,7 +57,7 @@ jobs:
 
   # The one check main requires, so jobs can change without touching the repository's rules.
   ci-ok:
-    needs: [rules, build, libobs]
+    needs: [rules, build, package, libobs]
     if: always()
     runs-on: ubuntu-latest
     steps:
