@@ -26,7 +26,7 @@ constexpr uint64_t GONE = 3'000'000'000;
 struct Header {
     uint32_t magic, count;
     uint64_t reserved;
-    std::atomic<uint64_t> want;
+    std::atomic<uint64_t> want, beat;
 };
 static_assert(sizeof(Header) <= METERS);
 
@@ -106,7 +106,8 @@ void clean(void *)
         listen(false);
 }
 
-// Once a frame while a set is open: looks whether each is still read.
+// Once a frame while a set is open. Each second it tells the readers that their set is there, and looks whether
+// it is still read.
 void tick(void *, float seconds)
 {
     static float since = 0;
@@ -120,7 +121,9 @@ void tick(void *, float seconds)
     const uint64_t now = os_gettime_ns();
     bool stale = false;
     for (auto &set : sets) {
-        const uint64_t want = reinterpret_cast<Header *>(set->memory.data)->want.load(std::memory_order_relaxed);
+        auto *header = reinterpret_cast<Header *>(set->memory.data);
+        const uint64_t want = header->want.load(std::memory_order_relaxed);
+        header->beat.fetch_add(1, std::memory_order_relaxed);
         if (want != set->want) {
             set->want = want;
             set->alive = now;

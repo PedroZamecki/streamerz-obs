@@ -104,12 +104,13 @@ view's is:
 | --- | --- |
 | 0 | `uint32` magic `0x4C565A53`, `count` |
 | 16 | `uint64` `want`, written by the reader |
+| 24 | `uint64` `beat`, up by one each second while the meters are there |
 | 64 | `count` meters of 32 bytes, in the order asked: `uint32` `seq`, then four `float`, in decibels: the magnitude of the left and the right side, then their peaks |
 
 OBS writes a meter each time its input sends sound, and `seq` goes up: one that stands still is an input that sends
 none. An input that isn't there stays at minus infinity, as does a muted one. The reader adds one to `want` each
 time it reads. Three seconds without that and the meters are gone, so there is nothing to close. Four readers at
-most: a fifth takes the oldest one's place.
+most: a fifth takes the oldest one's place. A reader whose `beat` stands still for three seconds opens them again.
 
 ## Transitions
 
