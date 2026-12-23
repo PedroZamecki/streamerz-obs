@@ -6,13 +6,13 @@ both sides.
 
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
-| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view` and `transitions` (3 on) |
+| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
 | `scene_link` | 2 | `sceneUuid`, `width`, `height`, `scene` | `state`, `scene` |
 | `scene_adopt` | 2 | the same | the same, and refuses to replace a different link |
-| `view_open` | 3 | `sceneUuid`, `maxEdge` | `state`, `name`, `width`, `height`, `stride` |
+| `view_open` | 3 | `sceneUuid`, `maxEdge`, `socket` (optional) | `state`, `name`, `width`, `height`, `stride`, and for textures `slots`, `format`, `modifier`, `rowBytes`, `offset` |
 | `view_close` | 3 | `name` | `state` |
 | `aitum_refresh` | 3 | | `state`, `changed` |
 | `transitions` | 3 | | `state`, `transitions` |
@@ -73,6 +73,20 @@ Adding one to `want` asks for one picture, ready two frames later. Nothing is dr
 reader that asks again while it copies may check `seq` afterwards: when it went up by more than one, the copy may
 mix two pictures. After two seconds without being asked the scene no longer counts as shown (a browser source may
 stop), and after thirty the view closes and its memory is gone. At most six views are open.
+
+A canvas that shows this scene already has its picture: that one is copied, and the scene isn't drawn again.
+
+### Textures
+
+On Linux a picture can stay on the graphics card, which costs OBS almost nothing. The reader listens on a Unix
+socket of its own (same user) and names it in `socket`. When the driver can share textures, the answer has
+`slots` (3), and one byte arrives on the socket with that many DMA-BUF files (`SCM_RIGHTS`), one a slot. All are
+described by `format` (DRM fourcc), `modifier` (a decimal string: it needs all 64 bits), `rowBytes` and `offset`.
+Picture `seq` is in slot `seq % slots`, the memory carries only the header above, and `want` works the same. The
+slot shown isn't drawn again before two more pictures were asked for.
+
+Without `slots` in the answer the pictures are in memory. A reader that can't open the textures opens another view
+without `socket`. OBS never waits for the reader, and connects only to a socket of the user it runs as.
 
 ## Transitions
 

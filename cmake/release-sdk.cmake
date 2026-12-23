@@ -17,6 +17,20 @@ set(OBS_BETA 0)
 configure_file("${headers}/obsconfig.h.in" "${sdk}/obsconfig.h")
 # SYSTEM: warnings are for our code, not for OBS's headers.
 target_include_directories(streamerz-obs SYSTEM PRIVATE "${headers}" "${headers}/../frontend/api" "${sdk}")
+# libobs's vector header asks for SIMDe outside MSVC. The system's, or this one.
+if(NOT MSVC)
+  find_path(simde simde/x86/sse2.h)
+  if(NOT simde)
+    file(DOWNLOAD "https://github.com/simd-everywhere/simde/releases/download/v0.8.2/simde-amalgamated-0.8.2.tar.xz"
+      "${sdk}/simde.tar.xz" TLS_VERIFY ON
+      EXPECTED_HASH SHA256=59068edc3420e75c5ff85ecfd80a77196fb3a151227a666cc20abb313a5360bf)
+    if(NOT EXISTS "${sdk}/simde")
+      file(ARCHIVE_EXTRACT INPUT "${sdk}/simde.tar.xz" DESTINATION "${sdk}")
+      file(RENAME "${sdk}/simde-amalgamated-0.8.2" "${sdk}/simde")
+    endif()
+    target_include_directories(streamerz-obs SYSTEM PRIVATE "${sdk}")
+  endif()
+endif()
 # Qt is OBS's own, loaded with it: only its headers and import libraries are used here.
 if(MSVC)
   file(DOWNLOAD "https://github.com/obsproject/obs-deps/releases/download/2025-08-23/windows-deps-qt6-2025-08-23-x64.zip"

@@ -12,6 +12,8 @@ void version(obs_data_t *, obs_data_t *out, void *)
     obs_data_set_string(out, "release", STREAMERZ_RELEASE);
     obs_data_set_bool(out, "profiling", true);
     obs_data_set_bool(out, "view", true);
+    // What a view can share is only known when one opens: this says the request has the field.
+    obs_data_set_bool(out, "textures", true);
     obs_data_set_bool(out, "transitions", true);
 #if LIBOBS_API_MAJOR_VER >= 31
     obs_data_set_bool(out, "links", true);
