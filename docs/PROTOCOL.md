@@ -6,7 +6,7 @@ both sides.
 
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
-| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on) |
+| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on), `levels` and `verticalTransitions` (4 on) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
@@ -18,6 +18,11 @@ both sides.
 | `transitions` | 3 | | `state`, `transitions` |
 | `transition_set` | 3 | `name`, `kind`, `settings` | `state` and the transition |
 | `transition_remove` | 3 | `name` | `state` |
+| `levels_open` | 4 | `inputs`: `[{"uuid"}]`, 1 to 64 | `state`, `name`, `count` |
+| `vertical_transitions` | 4 | `width`, `height` | `state`, `transitions`, `current`, `scenes` |
+| `vertical_transition_set` | 4 | `width`, `height`, `name`, `kind`, `settings`, `use` | the same |
+| `vertical_transition_remove` | 4 | `width`, `height`, `name` | the same |
+| `vertical_transition_scene` | 4 | `width`, `height`, `sceneUuid`, `name`, `ms` | the same |
 
 ## States
 
@@ -29,7 +34,9 @@ both sides.
 | `no_scene` | The scene isn't on the main canvas |
 | `no_vertical` | No scene of that name on a vertical canvas of that size |
 | `conflict` | `scene_adopt` found a different link and kept it. The transition is another kind, or one of OBS's own |
-| `no_list` | Aitum Vertical has no scene list in this OBS |
+| `no_list` | Aitum Vertical has no list of scenes, or of transitions, in this OBS |
+| `no_canvas` | No vertical canvas of that size |
+| `no_input` | None of the inputs is there, or none has sound |
 | `no_transition` | No transition of that name, and no `kind` to make one |
 | `failed` | OBS didn't take the change |
 | `busy`, `empty`, `expired` | Profile: someone else is sampling, nothing was measured, or the token is old |
@@ -88,6 +95,22 @@ slot shown isn't drawn again before two more pictures were asked for.
 Without `slots` in the answer the pictures are in memory. A reader that can't open the textures opens another view
 without `socket`. OBS never waits for the reader, and connects only to a socket of the user it runs as.
 
+## Levels
+
+`levels_open` gives the sound levels of inputs, as OBS's own mixer shows them, in memory opened by `name` as a
+view's is:
+
+| Offset | What |
+| --- | --- |
+| 0 | `uint32` magic `0x4C565A53`, `count` |
+| 16 | `uint64` `want`, written by the reader |
+| 64 | `count` meters of 32 bytes, in the order asked: `uint32` `seq`, then four `float`, in decibels: the magnitude of the left and the right side, then their peaks |
+
+OBS writes a meter each time its input sends sound, and `seq` goes up: one that stands still is an input that sends
+none. An input that isn't there stays at minus infinity, as does a muted one. The reader adds one to `want` each
+time it reads. Three seconds without that and the meters are gone, so there is nothing to close. Four readers at
+most: a fifth takes the oldest one's place.
+
 ## Transitions
 
 - `transitions` lists them: `name`, `uuid`, `kind`, `configurable` and `settings`.
@@ -99,6 +122,19 @@ without `socket`. OBS never waits for the reader, and connects only to a socket 
   `SetSceneSceneTransitionOverride`.
 - OBS has no function for adding or removing one, so its window's own steps are run, without the dialogs. An OBS
   without them answers `unsupported`.
+
+## Transitions of the vertical canvas
+
+Aitum Vertical keeps a list of transitions of its own, which its canvas uses for every change of scene.
+
+- `vertical_transitions` lists them by `name`, which one is picked (`current`), and the scenes that have one of their
+  own (`scenes`: `sceneUuid`, `transition`, `ms`).
+- `vertical_transition_set` adds one, or changes the settings of the one of that name. Without `kind` a new one is the
+  same as OBS's own of that name, and starts with its settings: a stinger can then get a film as tall as the
+  canvas (`path`). With `use` it is the one picked from then on, else the pick stays.
+- `vertical_transition_scene` gives a scene of that canvas its own (`ms` for those that have a time), or takes it away
+  when `name` is empty.
+- `vertical_transition_remove` removes one. `busy` while live or recording.
 
 ## Aitum Vertical's lists
 

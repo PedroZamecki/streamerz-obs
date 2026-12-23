@@ -45,6 +45,7 @@ obs_add_main_rendered_callback
 obs_add_tick_callback
 obs_canvas_enum_scenes
 obs_canvas_get_channel
+obs_canvas_get_ref
 obs_canvas_get_video_info
 obs_canvas_release
 obs_data_array_count
@@ -55,6 +56,7 @@ obs_data_array_push_back
 obs_data_array_release
 obs_data_create
 obs_data_get_array
+obs_data_get_bool
 obs_data_get_int
 obs_data_get_obj
 obs_data_get_string
@@ -87,10 +89,12 @@ obs_source_dec_showing
 obs_source_enabled
 obs_source_enum_filters
 obs_source_get_canvas
+obs_source_get_display_name
 obs_source_get_height
 obs_source_get_id
 obs_source_get_name
 obs_source_get_output_flags
+obs_source_get_private_settings
 obs_source_get_ref
 obs_source_get_settings
 obs_source_get_type
@@ -99,10 +103,16 @@ obs_source_get_weak_source
 obs_source_get_width
 obs_source_inc_showing
 obs_source_is_scene
+obs_source_muted
 obs_source_release
 obs_source_update
 obs_source_video_render
 obs_transition_get_active_source
+obs_volmeter_add_callback
+obs_volmeter_attach_source
+obs_volmeter_create
+obs_volmeter_destroy
+obs_volmeter_get_nr_channels
 obs_weak_source_get_source
 obs_weak_source_release
 os_gettime_ns

@@ -9,7 +9,7 @@ endif()
 option(STREAMERZ_OBS_SDK "Build against the pinned release headers, no OBS needed" OFF)
 option(STREAMERZ_OBS_TEST "Build the isolated libobs tests (Linux, X11)" OFF)
 
-set(sources module.cpp profiler.cpp links.cpp view.cpp share.cpp window.cpp)
+set(sources module.cpp profiler.cpp links.cpp view.cpp share.cpp window.cpp vertical.cpp levels.cpp)
 list(TRANSFORM sources PREPEND src/)
 add_library(streamerz-obs MODULE ${sources})
 if(STREAMERZ_OBS_SDK)
@@ -23,7 +23,7 @@ endif()
 
 # Names this exact build: Streamerz compares the one OBS loaded with the one it installed.
 set(identity "${STREAMERZ_RELEASE}${libobs_VERSION}")
-foreach(source ${sources} src/streamerz.h src/share.h)
+foreach(source ${sources} src/streamerz.h src/share.h src/window.h src/memory.h)
   file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source}" hash)
   string(APPEND identity "${hash}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")

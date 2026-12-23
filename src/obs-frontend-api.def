@@ -1,6 +1,7 @@
 LIBRARY obs-frontend-api.dll
 EXPORTS
 obs_frontend_get_current_transition
+obs_frontend_get_locale_string
 obs_frontend_get_main_window
 obs_frontend_get_transitions
 obs_frontend_recording_active

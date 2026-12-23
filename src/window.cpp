@@ -3,6 +3,7 @@
 // Aitum Vertical's lists, and adding, changing or removing a transition (neither OBS's API nor
 // obs-websocket can). The window's own steps run as if the streamer clicked them, without its dialogs.
 #include "streamerz.h"
+#include "window.h"
 #include <obs-frontend-api.h>
 #include <QAbstractButton>
 #include <QApplication>
@@ -12,16 +13,15 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPointer>
 #include <QSignalBlocker>
 #include <QTimer>
-#include <QWidget>
 #include <algorithm>
 #include <cstring>
-#include <functional>
 #include <string>
 #include <vector>
 
-namespace {
+namespace streamerz {
 bool is(const QObject *object, const char *name)
 {
     return !strcmp(object->metaObject()->className(), name);
@@ -38,6 +38,10 @@ void on_window(const std::function<void()> &work)
         OBS_TASK_UI, [](void *work) { (*static_cast<const std::function<void()> *>(work))(); },
         const_cast<std::function<void()> *>(&work), true);
 }
+} // namespace streamerz
+
+namespace {
+using namespace streamerz;
 
 #if LIBOBS_API_MAJOR_VER >= 31
 using Names = std::vector<QString>;
@@ -148,52 +152,65 @@ template <class List> int follow(List *list, const std::vector<Names> &canvases,
 }
 #endif
 
-// Answers the dialogs one of OBS's own steps opens, before they are drawn.
-class Answers : public QObject {
-public:
-    Answers(QString name) : name(std::move(name)) { qApp->installEventFilter(this); }
-    ~Answers() override { qApp->removeEventFilter(this); }
+bool ours(const QDialog *dialog)
+{
+    return is(dialog, "NameDialog") || is(dialog, "OBSBasicProperties") || is(dialog, "QMessageBox");
+}
+} // namespace
 
-protected:
-    bool eventFilter(QObject *object, QEvent *event) override
-    {
-        auto *dialog = event->type() == QEvent::Polish || event->type() == QEvent::Show ? qobject_cast<QDialog *>(object)
-                                                                                      : nullptr;
-        if (!dialog || !ours(dialog))
-            return false;
-        dialog->setAttribute(Qt::WA_DontShowOnScreen);
-        if (event->type() == QEvent::Show)
-            QTimer::singleShot(0, dialog, [this, dialog] { answer(dialog); });
+namespace streamerz {
+Answers::Answers(QString typed) : name(std::move(typed))
+{
+    qApp->installEventFilter(this);
+}
+
+Answers::~Answers()
+{
+    qApp->removeEventFilter(this);
+}
+
+bool Answers::eventFilter(QObject *object, QEvent *event)
+{
+    auto *dialog = event->type() == QEvent::Polish || event->type() == QEvent::Show ? qobject_cast<QDialog *>(object)
+                                                                                  : nullptr;
+    if (!dialog || !ours(dialog))
         return false;
-    }
+    dialog->setAttribute(Qt::WA_DontShowOnScreen);
+    if (event->type() == QEvent::Show)
+        QTimer::singleShot(0, this, [this, dialog = QPointer(dialog)] {
+            if (dialog)
+                answer(dialog);
+        });
+    return false;
+}
 
-private:
-    QString name;
-
-    static bool ours(const QDialog *dialog)
-    {
-        return is(dialog, "NameDialog") || is(dialog, "OBSBasicProperties") || is(dialog, "QMessageBox");
-    }
-    void answer(QDialog *dialog)
-    {
-        if (auto *box = qobject_cast<QMessageBox *>(dialog)) {
-            for (auto *button : box->buttons()) {
-                if (box->buttonRole(button) == QMessageBox::YesRole)
-                    return button->click();
-            }
-            return box->reject();
+void Answers::answer(QDialog *dialog)
+{
+    if (auto *box = qobject_cast<QMessageBox *>(dialog)) {
+        for (auto *button : box->buttons()) {
+            if (box->buttonRole(button) == QMessageBox::YesRole)
+                return button->click();
         }
-        auto *line = is(dialog, "NameDialog") ? dialog->findChild<QLineEdit *>() : nullptr;
-        if (!line)
-            return static_cast<void>(dialog->close());
-        // Asked again: OBS refused the name.
-        if (line->text() == name || name.isEmpty())
-            return dialog->reject();
-        line->setText(name);
-        name.clear();
-        dialog->accept();
+        return box->reject();
     }
-};
+    auto *line = is(dialog, "NameDialog") ? dialog->findChild<QLineEdit *>() : nullptr;
+    if (!line)
+        return static_cast<void>(dialog->close());
+    // Asked again: OBS refused the name.
+    if (line->text() == name || name.isEmpty())
+        return dialog->reject();
+    line->setText(name);
+    name.clear();
+    dialog->accept();
+}
+
+void close_properties()
+{
+    for (auto *dialog : window() ? window()->findChildren<QDialog *>() : QList<QDialog *>{}) {
+        if (is(dialog, "OBSBasicProperties") && dialog->testAttribute(Qt::WA_DontShowOnScreen))
+            dialog->close();
+    }
+}
 
 obs_source_t *transition(const char *name)
 {
@@ -208,7 +225,9 @@ obs_source_t *transition(const char *name)
     obs_frontend_source_list_free(&all);
     return found;
 }
+} // namespace streamerz
 
+namespace {
 // What OBS holds afterwards, so Streamerz never trusts what it sent.
 void describe(obs_data_t *out, obs_source_t *source)
 {
@@ -304,10 +323,7 @@ void transition_set(obs_data_t *in, obs_data_t *out, void *)
                     if (!window() || !QMetaObject::invokeMethod(window(), "AddTransition", Qt::DirectConnection,
                                                                 Q_ARG(const char *, kind.c_str())))
                         state = "unsupported";
-                    for (auto *dialog : window() ? window()->findChildren<QDialog *>() : QList<QDialog *>{}) {
-                        if (is(dialog, "OBSBasicProperties") && dialog->testAttribute(Qt::WA_DontShowOnScreen))
-                            dialog->close();
-                    }
+                    close_properties();
                     if (current)
                         obs_frontend_set_current_transition(current);
                     obs_source_release(current);

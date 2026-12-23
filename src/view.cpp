@@ -8,6 +8,7 @@
 // is drawn: a view nobody reads costs one comparison a frame, lets its scene go after two seconds and closes
 // after thirty.
 #include "streamerz.h"
+#include "memory.h"
 #include "share.h"
 #include <graphics/vec4.h>
 #include <util/platform.h>
@@ -16,16 +17,8 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
 
 namespace {
 constexpr uint32_t MAGIC = 0x57565A53; // "SZVW"
@@ -42,60 +35,8 @@ struct Header {
 };
 static_assert(sizeof(Header) <= PIXELS && std::atomic<uint64_t>::is_always_lock_free);
 
-// Memory another program of this user can open by name. The name goes with it.
-class Shared {
-public:
-    std::string name;
-    uint8_t *data = nullptr;
-
-    explicit Shared(size_t bytes) : size(bytes)
-    {
-        std::random_device random;
-        char id[40];
-        snprintf(id, sizeof id, "streamerz-view-%08x%08x%08x", random(), random(), random());
-#ifdef _WIN32
-        name = std::string("Local\\") + id;
-        handle = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, static_cast<DWORD>(size),
-                                    name.c_str());
-        if (handle)
-            data = static_cast<uint8_t *>(MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, size));
-#else
-        name = std::string("/") + id;
-        const int file = shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
-        if (file < 0)
-            return;
-        if (ftruncate(file, static_cast<off_t>(size)) == 0) {
-            void *at = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
-            data = at == MAP_FAILED ? nullptr : static_cast<uint8_t *>(at);
-        }
-        close(file);
-#endif
-    }
-    ~Shared()
-    {
-#ifdef _WIN32
-        if (data)
-            UnmapViewOfFile(data);
-        if (handle)
-            CloseHandle(handle);
-#else
-        if (data)
-            munmap(data, size);
-        shm_unlink(name.c_str());
-#endif
-    }
-    Shared(const Shared &) = delete;
-    Shared &operator=(const Shared &) = delete;
-
-private:
-    size_t size;
-#ifdef _WIN32
-    HANDLE handle = nullptr;
-#endif
-};
-
 struct View {
-    std::unique_ptr<Shared> memory;
+    std::unique_ptr<streamerz::Shared> memory;
     obs_weak_source_t *scene = nullptr;
     uint32_t width, height;
     // Set before the view is known to the graphics thread, and freed by it.
@@ -347,7 +288,7 @@ void view_open(obs_data_t *in, obs_data_t *out, void *)
         }
         const uint32_t stride = view->width * 4;
         const size_t pictures = view->textures.drawn[0] ? 0 : 2 * size_t{stride} * view->height;
-        view->memory = std::make_unique<Shared>(PIXELS + pictures);
+        view->memory = std::make_unique<streamerz::Shared>(PIXELS + pictures, "view");
         if (view->memory->data) {
             auto *header = new (view->memory->data) Header{};
             header->width = view->width;
