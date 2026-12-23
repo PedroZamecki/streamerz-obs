@@ -6,7 +6,7 @@ both sides.
 
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
-| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on), `levels` and `verticalTransitions` (4 on) |
+| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on), `levels`, `verticalTransitions` and `films` (4 on) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
@@ -141,3 +141,30 @@ Aitum Vertical keeps a list of transitions of its own, which its canvas uses for
 
 Aitum hears of a scene only when it makes, loads or loses it. After making or renaming one on its canvas,
 `aitum_refresh` brings its lists up to date: `changed` is how many rows did.
+
+## Films
+
+The source `streamerz_film` (setting `file`) plays a film that goes round, with no sound. Its pictures are kept the
+way graphics cards read them, so nothing is decoded: a full HD one takes about 3% of a processor core, where the same
+as an H.264 video takes 15%. It may be see-through. While hidden it stands still and reads nothing. A file that is
+missing or broken leaves the last picture, and is tried again after 2 seconds, then 4, up to a minute.
+
+All numbers are `uint32`, little-endian. The file starts with 32 bytes:
+
+| Offset | What |
+| --- | --- |
+| 0 | `SZFILM1` and a zero byte |
+| 8 | `width` and `height`, 1 to 8192 |
+| 16 | `rate`, pictures a second, 1 to 240 |
+| 20 | `frames`, 1 to 36000 |
+| 24 | `planes`: 1, or 2 when it is see-through |
+| 28 | zero |
+
+Then comes what changes in each picture, the first one from nothing, and at the end what turns the last one into the
+first. That is, for each plane, the number of runs, and for each run how many blocks stay as they are, how many change,
+and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom, the last ones reaching past the edge.
+
+- The first plane has 16 bytes for a block, as DXT5 does. Alpha is the brightness `(R + 2G + B) / 4`. Red and green are
+  `(R - B) / 2` and `(2G - R - B) / 4`, times 1 to 32, around 16/31 and 32/63. Blue is that number less one, of 31.
+  The colours are sRGB, already multiplied by how much the pixel covers.
+- The second plane has 8 bytes for a block, as the alpha of DXT5: how much the pixel covers.

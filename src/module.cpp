@@ -16,6 +16,7 @@ void version(obs_data_t *, obs_data_t *out, void *)
     obs_data_set_bool(out, "textures", true);
     obs_data_set_bool(out, "transitions", true);
     obs_data_set_bool(out, "levels", true);
+    obs_data_set_bool(out, "films", true);
 #if LIBOBS_API_MAJOR_VER >= 31
     obs_data_set_bool(out, "links", true);
     obs_data_set_bool(out, "adopt", true);
@@ -33,6 +34,7 @@ const char *obs_module_name()
 
 bool obs_module_load()
 {
+    streamerz::film_register();
     return true;
 }
 
@@ -74,4 +76,5 @@ void obs_module_unload()
     streamerz::profile_stop();
     streamerz::view_stop();
     streamerz::levels_stop();
+    streamerz::film_stop();
 }

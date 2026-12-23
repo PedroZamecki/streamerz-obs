@@ -9,6 +9,8 @@ obs-websocket alone can. It answers a few requests on the connection Streamerz a
   wait, even with Streamerz closed.
 - **OBS's own picture on the Stream page.** The scene as OBS already drew it, shown straight from the graphics
   card (Linux) or through shared memory, instead of drawing the overlays a second time.
+- **Films.** Plays the moving parts of an overlay that never react for about a tenth of what the page or a video
+  costs, see-through ones too.
 - **Transitions.** Adds, changes and removes stingers and other transitions, which obs-websocket can't.
 - **Aitum's scene list, up to date.** Vertical scenes made in Streamerz show there at once.
 - **Finding expensive sources.** A one-second profile of what OBS spends on each source and filter.

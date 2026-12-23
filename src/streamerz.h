@@ -37,4 +37,8 @@ void vertical_transitions(obs_data_t *in, obs_data_t *out, void *);
 void vertical_transition_set(obs_data_t *in, obs_data_t *out, void *);
 void vertical_transition_remove(obs_data_t *in, obs_data_t *out, void *);
 void vertical_transition_scene(obs_data_t *in, obs_data_t *out, void *);
+
+// A source that plays what never reacts in an overlay (film.cpp).
+void film_register();
+void film_stop();
 } // namespace streamerz
