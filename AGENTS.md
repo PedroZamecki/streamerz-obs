@@ -19,6 +19,10 @@ rules are the same in all of them.
 - OBS is live while this runs. Nothing here may block the graphics or UI thread, wait on the network, open a
   port, write a file or start a thread. Do the least work possible and nothing at all until asked.
 - A refused request changes nothing. Check everything first, then write.
+- Everything recovers by itself: Streamerz may crash, close or start again at any moment, and OBS may load another
+  collection. Nothing here depends on it saying goodbye: shared memory, timers and references are released when it
+  goes silent, a missing source or canvas is an answer and never a crash, and a request asked twice does no harm.
+  The rules for all repositories are `docs/RECOVERY.md` in `streamerz`.
 - Take the scene and frontend state on the thread OBS and Aitum use for it, and release every reference.
 - The requests are a contract: `docs/PROTOCOL.md` describes them. Adding a request or a field is a
   `feat` and raises `VERSION` in `src/streamerz.h` when Streamerz has to know. Never change or remove one
