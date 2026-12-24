@@ -32,10 +32,12 @@ string(SHA256 identity "${identity}")
 string(SUBSTRING "${identity}" 0 16 identity)
 target_compile_definitions(streamerz-obs PRIVATE STREAMERZ_BUILD="${identity}" STREAMERZ_RELEASE="${STREAMERZ_RELEASE}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/build-id" "${identity}")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/release" "${STREAMERZ_RELEASE}")
+# Not "release": Visual Studio may make a folder of that name.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/version" "${STREAMERZ_RELEASE}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/minimum-obs" "${libobs_VERSION}")
 target_compile_features(streamerz-obs PRIVATE cxx_std_17)
-set_target_properties(streamerz-obs PROPERTIES PREFIX "")
+# In the build folder itself with every generator, where Streamerz looks for it: Visual Studio adds a folder.
+set_target_properties(streamerz-obs PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
 if(MSVC)
   target_compile_options(streamerz-obs PRIVATE /W4 /WX /utf-8)
   # The C runtime travels inside: a streamer's computer may not have this one.

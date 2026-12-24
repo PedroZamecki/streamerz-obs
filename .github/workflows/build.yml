@@ -42,7 +42,7 @@ jobs:
       - run: cmake --build build --config Release --parallel
       - run: |
           mkdir dist
-          cp build/Release/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
+          cp build/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
           cp build/build-id dist/build-id-windows
           cp build/minimum-obs dist/minimum-obs-windows
       - uses: actions/upload-artifact@v4
