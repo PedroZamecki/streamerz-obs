@@ -6,12 +6,23 @@ both sides.
 
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
-| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt` |
+| `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on), `levels`, `verticalTransitions` and `films` (4 on) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
 | `scene_link` | 2 | `sceneUuid`, `width`, `height`, `scene` | `state`, `scene` |
 | `scene_adopt` | 2 | the same | the same, and refuses to replace a different link |
+| `view_open` | 3 | `sceneUuid`, `maxEdge`, `socket` (optional) | `state`, `name`, `width`, `height`, `stride`, and for textures `slots`, `format`, `modifier`, `rowBytes`, `offset` |
+| `view_close` | 3 | `name` | `state` |
+| `aitum_refresh` | 3 | | `state`, `changed` |
+| `transitions` | 3 | | `state`, `transitions` |
+| `transition_set` | 3 | `name`, `kind`, `settings` | `state` and the transition |
+| `transition_remove` | 3 | `name` | `state` |
+| `levels_open` | 4 | `inputs`: `[{"uuid"}]`, 1 to 64 | `state`, `name`, `count` |
+| `vertical_transitions` | 4 | `width`, `height` | `state`, `transitions`, `current`, `scenes` |
+| `vertical_transition_set` | 4 | `width`, `height`, `name`, `kind`, `settings`, `use` | the same |
+| `vertical_transition_remove` | 4 | `width`, `height`, `name` | the same |
+| `vertical_transition_scene` | 4 | `width`, `height`, `sceneUuid`, `name`, `ms` | the same |
 
 ## States
 
@@ -22,9 +33,15 @@ both sides.
 | `unsupported` | This OBS has no canvases |
 | `no_scene` | The scene isn't on the main canvas |
 | `no_vertical` | No scene of that name on a vertical canvas of that size |
-| `conflict` | `scene_adopt` found a different link and kept it |
+| `conflict` | `scene_adopt` found a different link and kept it. The transition is another kind, or one of OBS's own |
+| `no_list` | Aitum Vertical has no list of scenes, or of transitions, in this OBS |
+| `no_canvas` | No vertical canvas of that size |
+| `no_input` | None of the inputs is there, or none has sound |
+| `no_transition` | No transition of that name, and no `kind` to make one |
 | `failed` | OBS didn't take the change |
 | `busy`, `empty`, `expired` | Profile: someone else is sampling, nothing was measured, or the token is old |
+| `busy` | Too many views are open, or a transition can't be removed while live or recording |
+| `expired` | The view closed already |
 
 ## Profile
 
@@ -45,3 +62,109 @@ that, on OBS's UI thread, where Aitum does too.
 - `scene_link` sets one, or removes it when `scene` is empty. It answers with the link OBS now holds. Links to
   other canvas sizes are kept.
 - They need OBS built with canvases (31 or newer), else `links` and `adopt` are false in `version`.
+
+## Views
+
+`view_open` gives the picture of a scene as OBS draws it, on any canvas, for a program on the same computer. It is
+drawn on the graphics card at `maxEdge` pixels (32 to 1920) on its longest side and copied into shared memory:
+`name` for `shm_open` on Linux (only the same user can open it), or for `OpenFileMapping` on Windows.
+
+| Offset | What |
+| --- | --- |
+| 0 | `uint32` magic `0x57565A53`, width, height, stride |
+| 16 | `uint64` `want`, written by the reader |
+| 24 | `uint64` `seq`, the number of the newest picture |
+| 64 | two pictures of `stride * height` bytes, BGRA. Picture `seq` is in the half `seq % 2` |
+
+Adding one to `want` asks for one picture, ready two frames later. Nothing is drawn unless it is asked for. A
+reader that asks again while it copies may check `seq` afterwards: when it went up by more than one, the copy may
+mix two pictures. After two seconds without being asked the scene no longer counts as shown (a browser source may
+stop), and after thirty the view closes and its memory is gone. At most six views are open.
+
+A canvas that shows this scene already has its picture: that one is copied, and the scene isn't drawn again.
+
+### Textures
+
+On Linux a picture can stay on the graphics card, which costs OBS almost nothing. The reader listens on a Unix
+socket of its own (same user) and names it in `socket`. When the driver can share textures, the answer has
+`slots` (3), and one byte arrives on the socket with that many DMA-BUF files (`SCM_RIGHTS`), one a slot. All are
+described by `format` (DRM fourcc), `modifier` (a decimal string: it needs all 64 bits), `rowBytes` and `offset`.
+Picture `seq` is in slot `seq % slots`, the memory carries only the header above, and `want` works the same. The
+slot shown isn't drawn again before two more pictures were asked for.
+
+Without `slots` in the answer the pictures are in memory. A reader that can't open the textures opens another view
+without `socket`. OBS never waits for the reader, and connects only to a socket of the user it runs as.
+
+## Levels
+
+`levels_open` gives the sound levels of inputs, as OBS's own mixer shows them, in memory opened by `name` as a
+view's is:
+
+| Offset | What |
+| --- | --- |
+| 0 | `uint32` magic `0x4C565A53`, `count` |
+| 16 | `uint64` `want`, written by the reader |
+| 24 | `uint64` `beat`, up by one each second while the meters are there |
+| 64 | `count` meters of 32 bytes, in the order asked: `uint32` `seq`, then four `float`, in decibels: the magnitude of the left and the right side, then their peaks |
+
+OBS writes a meter each time its input sends sound, and `seq` goes up: one that stands still is an input that sends
+none. An input that isn't there stays at minus infinity, as does a muted one. The reader adds one to `want` each
+time it reads. Three seconds without that and the meters are gone, so there is nothing to close. Four readers at
+most: a fifth takes the oldest one's place. A reader whose `beat` stands still for three seconds opens them again.
+
+## Transitions
+
+- `transitions` lists them: `name`, `uuid`, `kind`, `configurable` and `settings`.
+- `transition_set` changes the settings of one, keeping those not sent, or adds it when `kind` is given and the name
+  is free. A stinger is `obs_stinger_transition`, with OBS's own settings: `path`, `transition_point`, `tp_type`
+  (0: milliseconds, 1: frames), `preload`, `hw_decode`, `enable_monitoring`, `audio_fade_style`.
+- The picked transition stays the streamer's. Picking one, its duration and a scene's own transition are
+  obs-websocket's: `SetCurrentSceneTransition`, `SetCurrentSceneTransitionDuration`,
+  `SetSceneSceneTransitionOverride`.
+- OBS has no function for adding or removing one, so its window's own steps are run, without the dialogs. An OBS
+  without them answers `unsupported`.
+
+## Transitions of the vertical canvas
+
+Aitum Vertical keeps a list of transitions of its own, which its canvas uses for every change of scene.
+
+- `vertical_transitions` lists them by `name`, which one is picked (`current`), and the scenes that have one of their
+  own (`scenes`: `sceneUuid`, `transition`, `ms`).
+- `vertical_transition_set` adds one, or changes the settings of the one of that name. Without `kind` a new one is the
+  same as OBS's own of that name, and starts with its settings: a stinger can then get a film as tall as the
+  canvas (`path`). With `use` it is the one picked from then on, else the pick stays.
+- `vertical_transition_scene` gives a scene of that canvas its own (`ms` for those that have a time), or takes it away
+  when `name` is empty.
+- `vertical_transition_remove` removes one. `busy` while live or recording.
+
+## Aitum Vertical's lists
+
+Aitum hears of a scene only when it makes, loads or loses it. After making or renaming one on its canvas,
+`aitum_refresh` brings its lists up to date: `changed` is how many rows did.
+
+## Films
+
+The source `streamerz_film` (setting `file`) plays a film that goes round, with no sound. Its pictures are kept the
+way graphics cards read them, so nothing is decoded: a full HD one takes about 3% of a processor core, where the same
+as an H.264 video takes 15%. It may be see-through. While hidden it stands still and reads nothing. A file that is
+missing or broken leaves the last picture, and is tried again after 2 seconds, then 4, up to a minute.
+
+All numbers are `uint32`, little-endian. The file starts with 32 bytes:
+
+| Offset | What |
+| --- | --- |
+| 0 | `SZFILM1` and a zero byte |
+| 8 | `width` and `height`, 1 to 8192 |
+| 16 | `rate`, pictures a second, 1 to 240 |
+| 20 | `frames`, 1 to 36000 |
+| 24 | `planes`: 1, or 2 when it is see-through |
+| 28 | zero |
+
+Then comes what changes in each picture, the first one from nothing, and at the end what turns the last one into the
+first. That is, for each plane, the number of runs, and for each run how many blocks stay as they are, how many change,
+and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom, the last ones reaching past the edge.
+
+- The first plane has 16 bytes for a block, as DXT5 does. Alpha is the brightness `(R + 2G + B) / 4`. Red and green are
+  `(R - B) / 2` and `(2G - R - B) / 4`, times 1 to 32, around 16/31 and 32/63. Blue is that number less one, of 31.
+  The colours are sRGB, already multiplied by how much the pixel covers.
+- The second plane has 8 bytes for a block, as the alpha of DXT5: how much the pixel covers.

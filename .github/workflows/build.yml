@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev qt6-base-dev libgl-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
       - run: cmake --build build --parallel
       - run: |
@@ -42,7 +42,7 @@ jobs:
       - run: cmake --build build --config Release --parallel
       - run: |
           mkdir dist
-          cp build/Release/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
+          cp build/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
           cp build/build-id dist/build-id-windows
           cp build/minimum-obs dist/minimum-obs-windows
       - uses: actions/upload-artifact@v4

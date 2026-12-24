@@ -7,6 +7,12 @@ obs-websocket alone can. It answers a few requests on the connection Streamerz a
 - **Scene links that OBS switches itself.** With Aitum Vertical, a link between a main scene and a
   vertical one is written as Aitum's own, so the vertical canvas changes with the main scene, with no
   wait, even with Streamerz closed.
+- **OBS's own picture on the Stream page.** The scene as OBS already drew it, shown straight from the graphics
+  card (Linux) or through shared memory, instead of drawing the overlays a second time.
+- **Films.** Plays the moving parts of an overlay that never react for about a tenth of what the page or a video
+  costs, see-through ones too.
+- **Transitions.** Adds, changes and removes stingers and other transitions, which obs-websocket can't.
+- **Aitum's scene list, up to date.** Vertical scenes made in Streamerz show there at once.
 - **Finding expensive sources.** A one-second profile of what OBS spends on each source and filter.
 
 It needs a 64-bit OBS 32 or 33 on Windows or Linux.
@@ -27,7 +33,7 @@ To remove it, close OBS and delete the `streamerz-obs` folder. Links already wri
 
 ## Build
 
-You need CMake, a C++17 compiler and, on Linux, the SIMDe headers.
+You need CMake, a C++17 compiler and Qt 6 (OBS's own version or older).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON   # pinned OBS headers, as releases
@@ -35,6 +41,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_TEST=ON  # the OB
 cmake --build build
 env -u WAYLAND_DISPLAY LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ctest --test-dir build --output-on-failure
 ```
+
+The second one also needs the SIMDe headers on Linux. A development build of Streamerz beside this folder finds
+the build by itself and offers it in **Add-ons**, where **Build again** runs these commands.
 
 The tests run the module inside an isolated libobs, never in your OBS.
 
