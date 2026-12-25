@@ -38,7 +38,8 @@ struct Plane {
     size_t from, to;
 };
 
-enum class Next { None, Reading, Ready, Failed };
+// The next picture: Due is one whose time has come.
+enum class Next { Failed, Reading, Ready, Due };
 
 struct Film {
     obs_source_t *source = nullptr;
@@ -47,8 +48,8 @@ struct Film {
     std::string path;
     std::atomic<uint32_t> asked{0};
 
-    // Whoever may touch the part below: the reader while Reading, the graphics thread otherwise.
-    std::atomic<Next> next{Next::None};
+    // Whoever made it Reading has the part below, and then the reader. The graphics thread looks at it otherwise.
+    std::atomic<Next> next{Next::Failed};
     FILE *file = nullptr;
     Header header{};
     uint32_t opened = 0, frame = 0;
@@ -58,7 +59,6 @@ struct Film {
     // The graphics thread's.
     gs_texture_t *textures[2] = {};
     float since = 0, wait = 0, pause = FIRST_WAIT;
-    uint32_t tried = 0;
     std::atomic<uint32_t> width{0}, height{0};
 };
 
@@ -194,44 +194,44 @@ void read_next(void *param)
     film.next = ok ? Next::Ready : Next::Failed;
 }
 
-// Only the rows that changed go to the card, unless they are most of it. Each round begins with a whole picture: a card
-// that was reset has it right again.
+// Inside the graphics context. Only the rows that changed go to the card, unless they are most of it. Each round
+// begins with a whole picture: a card that was reset has it right again.
 void show(Film &film)
 {
-    const auto &h = film.header;
-    const uint32_t across = (h.width + 3) / 4, down = (h.height + 3) / 4;
-    obs_enter_graphics();
+    const uint32_t across = (film.header.width + 3) / 4, down = (film.header.height + 3) / 4;
     for (size_t i = 0; i < 2; i++) {
-        if (i < film.planes.size()) {
-            Plane &plane = film.planes[i];
-            const size_t from = std::exchange(plane.from, SIZE_MAX), to = std::exchange(plane.to, 0);
-            if (from >= to)
-                continue;
-            const uint32_t top = static_cast<uint32_t>(from / across), rows = static_cast<uint32_t>((to - 1) / across) + 1 - top;
-            const uint8_t *blocks = &plane.blocks[size_t{top} * across * 16];
-            if (film.frame && rows <= down / 2) {
-                gs_texture_t *part = gs_texture_create(across * 4, rows * 4, GS_DXT5, 1, &blocks, 0);
-                gs_copy_texture_region(film.textures[i], 0, top * 4, part, 0, 0, across * 4, rows * 4);
-                gs_texture_destroy(part);
-                continue;
-            }
+        gs_texture_t *&texture = film.textures[i];
+        if (i >= film.planes.size()) {
+            gs_texture_destroy(std::exchange(texture, nullptr));
+            continue;
         }
-        gs_texture_destroy(film.textures[i]);
-        film.textures[i] = nullptr;
-        if (i < film.planes.size()) {
-            const uint8_t *blocks = film.planes[i].blocks.data();
-            film.textures[i] = gs_texture_create(across * 4, down * 4, GS_DXT5, 1, &blocks, 0);
+        Plane &plane = film.planes[i];
+        const size_t from = std::exchange(plane.from, SIZE_MAX), to = std::exchange(plane.to, 0);
+        if (from >= to)
+            continue;
+        uint32_t top = static_cast<uint32_t>(from / across), rows = static_cast<uint32_t>((to - 1) / across) + 1 - top;
+        const bool part = texture && film.frame && rows <= down / 2;
+        if (!part) {
+            top = 0;
+            rows = down;
         }
+        const uint8_t *blocks = &plane.blocks[size_t{top} * across * 16];
+        gs_texture_t *made = gs_texture_create(across * 4, rows * 4, GS_DXT5, 1, &blocks, 0);
+        if (part)
+            gs_copy_texture_region(texture, 0, top * 4, made, 0, 0, across * 4, rows * 4);
+        else
+            std::swap(texture, made);
+        gs_texture_destroy(made);
     }
-    obs_leave_graphics();
-    film.width = h.width;
-    film.height = h.height;
+}
+
+bool claim(Film &film, Next from)
+{
+    return film.next.compare_exchange_strong(from, Next::Reading);
 }
 
 void go_on(Film &film)
 {
-    film.tried = film.asked;
-    film.next = Next::Reading;
     obs_queue_task(OBS_TASK_DESTROY, read_next, &film, false);
 }
 
@@ -242,13 +242,14 @@ void tick(void *data, float seconds)
     const Next next = film.next;
     if (next == Next::Reading)
         return;
-    const bool fresh = film.tried != film.asked;
-    // The first picture is read right away, so it is there when its scene comes.
-    if (next == Next::None || (fresh && next == Next::Failed)) {
+    // Another file. Its first picture is read right away, so it is there when its scene comes.
+    if (film.opened != film.asked) {
         film.pause = FIRST_WAIT;
-        return go_on(film);
+        if (claim(film, next))
+            go_on(film);
+        return;
     }
-    if (!obs_source_showing(film.source) && film.textures[0] && !fresh)
+    if (next == Next::Due || (film.textures[0] && !obs_source_showing(film.source)))
         return;
     if (next == Next::Failed) {
         // Its drive may come back. The last picture stays until then.
@@ -257,20 +258,20 @@ void tick(void *data, float seconds)
             return;
         film.wait = 0;
         film.pause = std::min(film.pause * 2, LONGEST_WAIT);
-        return go_on(film);
+        if (claim(film, next))
+            go_on(film);
+        return;
     }
     const float each = 1.f / static_cast<float>(film.header.rate);
     film.since += seconds;
-    if (film.textures[0] && film.since < each && !fresh)
+    if (film.textures[0] && film.since < each)
         return;
     // Late ones are shown one after the other: nobody waits for a certain one.
     film.since = std::clamp(film.since - each, 0.f, each);
     film.pause = FIRST_WAIT;
-    show(film);
-    if (film.header.frames > 1 || fresh)
-        go_on(film);
-    else
-        film.since = -1e9f;
+    film.width = film.header.width;
+    film.height = film.header.height;
+    film.next = Next::Due;
 }
 
 // Colours are kept as brightness and two differences, which holds soft gradients: `image` has the differences
@@ -350,6 +351,14 @@ bool can_draw = true;
 void draw(void *data, gs_effect_t *)
 {
     auto &film = *static_cast<Film *>(data);
+    if (claim(film, Next::Due)) {
+        show(film);
+        // A film of one picture stays as it is.
+        if (film.header.frames > 1)
+            go_on(film);
+        else
+            film.next = Next::Due;
+    }
     if (!film.textures[0])
         return;
     if (!effect && can_draw) {
