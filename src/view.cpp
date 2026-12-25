@@ -235,8 +235,12 @@ void rendered(void *)
             // its turn comes as soon as its drawing was sent to the card.
             const uint64_t want = view.header().want.load(std::memory_order_acquire);
             const bool later = view.frame != frame;
-            if (view.staged && (later || view.textures.drawn[0]))
+            if (view.staged && (later || view.textures.drawn[0])) {
+                // In the same frame nothing has sent the drawing yet, and Streamerz would see the picture before.
+                if (!later)
+                    gs_flush();
                 copy(view);
+            }
             if (want != view.asked) {
                 if (later) {
                     view.asked = want;
