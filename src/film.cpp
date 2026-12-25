@@ -114,16 +114,17 @@ bool take_picture(Film &film)
             if (!take(film.file, run, 2) || run[0] > blocks - at || run[1] > blocks - at - run[0])
                 return false;
             at += run[0];
-            if (plane.size == 16) {
-                if (!take(film.file, &plane.blocks[at * 16], size_t{run[1]} * 16))
-                    return false;
-                at += run[1];
-            } else {
-                for (uint32_t i = 0; i < run[1]; i++, at++) {
-                    if (!take(film.file, &plane.blocks[at * 16], plane.size))
-                        return false;
-                }
+            if (!run[1])
+                continue;
+            // The short ones are read behind where they go, then spread from the front.
+            uint8_t *to = &plane.blocks[at * 16], *read = to + run[1] * (16 - plane.size);
+            if (!take(film.file, read, run[1] * plane.size))
+                return false;
+            for (uint32_t i = 0; plane.size < 16 && i < run[1]; i++) {
+                memcpy(to + i * 16, read + i * 8, 8);
+                memset(to + i * 16 + 8, 0, 8);
             }
+            at += run[1];
         }
     }
     return true;
