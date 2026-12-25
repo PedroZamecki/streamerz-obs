@@ -23,7 +23,7 @@ endif()
 
 # Names this exact build: Streamerz compares the one OBS loaded with the one it installed.
 set(identity "${STREAMERZ_RELEASE}${libobs_VERSION}")
-foreach(source ${sources} src/streamerz.h src/share.h src/window.h src/memory.h)
+foreach(source ${sources} src/streamerz.h src/share.h src/window.h src/memory.h src/canvas.h)
   file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source}" hash)
   string(APPEND identity "${hash}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")

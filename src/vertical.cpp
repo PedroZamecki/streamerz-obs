@@ -6,6 +6,7 @@
 // vertical scene's own transition is in the scene's private settings, where Aitum's menu keeps it.
 #include "streamerz.h"
 #if LIBOBS_API_MAJOR_VER >= 31
+#include "canvas.h"
 #include "window.h"
 #include <QAbstractButton>
 #include <QAction>
@@ -60,17 +61,6 @@ private:
     }
 };
 
-struct Size {
-    uint32_t width, height;
-};
-
-bool size_of(obs_data_t *in, Size &size)
-{
-    const long long width = obs_data_get_int(in, "width"), height = obs_data_get_int(in, "height");
-    size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
-    return width > 0 && height > 0 && width <= 16384 && height <= 16384;
-}
-
 // The canvas of this size that isn't OBS's own, with a reference.
 obs_canvas_t *canvas_of(Size size)
 {
@@ -81,12 +71,8 @@ obs_canvas_t *canvas_of(Size size)
     obs_enum_canvases(
         [](void *param, obs_canvas_t *canvas) {
             auto &search = *static_cast<Search *>(param);
-            obs_canvas_t *main = obs_get_main_canvas();
-            obs_video_info info{};
-            if (canvas != main && obs_canvas_get_video_info(canvas, &info) && info.base_width == search.size.width &&
-                info.base_height == search.size.height)
+            if (is_other(canvas, search.size))
                 search.found = obs_canvas_get_ref(canvas);
-            obs_canvas_release(main);
             return !search.found;
         },
         &search);
@@ -139,7 +125,7 @@ const char *remove(const Dock &d, const QString &name)
 {
     if (!d.has(name))
         return "no_transition";
-    if (obs_frontend_streaming_active() || obs_frontend_recording_active())
+    if (on_air())
         return "busy";
     auto *button = d.button("Basic.RemoveTransition");
     if (!button)
@@ -211,11 +197,9 @@ const char *change(const Dock &d, obs_canvas_t *canvas, const std::string &name,
     return state;
 }
 
-const char *set(obs_canvas_t *canvas, const std::string &name, const std::string &kind, obs_data_t *settings, bool use)
+const char *set(const Dock &d, obs_canvas_t *canvas, const std::string &name, const std::string &kind,
+                obs_data_t *settings, bool use)
 {
-    const Dock d = dock();
-    if (!d)
-        return "no_list";
     const QString before = d.list->currentText(), wanted = QString::fromStdString(name);
     obs_source_t *main = transition(name.c_str());
     const char *state = change(d, canvas, name, kind, settings, use, main);
@@ -233,9 +217,8 @@ const char *set(obs_canvas_t *canvas, const std::string &name, const std::string
     return state;
 }
 
-void describe(obs_canvas_t *canvas, obs_data_t *out)
+void describe(const Dock &d, obs_canvas_t *canvas, obs_data_t *out)
 {
-    const Dock d = dock();
     obs_data_array_t *rows = obs_data_array_create();
     for (int i = 0; d && i < d.list->count(); i++) {
         obs_data_t *row = obs_data_create();
@@ -269,11 +252,10 @@ void describe(obs_canvas_t *canvas, obs_data_t *out)
     obs_data_array_release(scenes);
 }
 
-const char *own(obs_canvas_t *canvas, const char *uuid, const std::string &name, long long ms)
+const char *own(const Dock &d, obs_canvas_t *canvas, const char *uuid, const std::string &name, long long ms)
 {
     obs_source_t *scene = obs_get_source_by_uuid(uuid);
     obs_canvas_t *its = scene && obs_source_is_scene(scene) ? obs_source_get_canvas(scene) : nullptr;
-    const Dock d = dock();
     const char *state = "ready";
     if (!its || its != canvas) {
         state = "no_scene";
@@ -291,7 +273,7 @@ const char *own(obs_canvas_t *canvas, const char *uuid, const std::string &name,
     return state;
 }
 
-// Runs `work` on the window's thread with the canvas the request names.
+// Runs `work` on the window's thread with the canvas the request names, then says what is there now.
 template <class Work> void with_canvas(obs_data_t *in, obs_data_t *out, bool valid, const Work &work)
 {
     Size size{};
@@ -299,7 +281,13 @@ template <class Work> void with_canvas(obs_data_t *in, obs_data_t *out, bool val
     if (size_of(in, size) && valid) {
         on_window([&] {
             obs_canvas_t *canvas = canvas_of(size);
-            state = canvas ? work(canvas) : "no_canvas";
+            if (!canvas) {
+                state = "no_canvas";
+                return;
+            }
+            const Dock d = dock();
+            state = work(d, canvas);
+            describe(d, canvas, out);
             obs_canvas_release(canvas);
         });
     }
@@ -310,22 +298,18 @@ template <class Work> void with_canvas(obs_data_t *in, obs_data_t *out, bool val
 namespace streamerz {
 void vertical_transitions(obs_data_t *in, obs_data_t *out, void *)
 {
-    with_canvas(in, out, true, [&](obs_canvas_t *canvas) {
-        describe(canvas, out);
-        return dock() ? "ready" : "no_list";
-    });
+    with_canvas(in, out, true, [](const Dock &d, obs_canvas_t *) { return d ? "ready" : "no_list"; });
 }
 
 void vertical_transition_set(obs_data_t *in, obs_data_t *out, void *)
 {
     const std::string name = obs_data_get_string(in, "name");
+    const QString shown = QString::fromStdString(name);
     obs_data_t *settings = obs_data_get_obj(in, "settings");
-    with_canvas(in, out, !name.empty() && name.size() <= 170 && QString::fromStdString(name).trimmed() == QString::fromStdString(name),
-                [&](obs_canvas_t *canvas) {
-        const char *state =
-            set(canvas, name, obs_data_get_string(in, "kind"), settings, obs_data_get_bool(in, "use"));
-        describe(canvas, out);
-        return state;
+    with_canvas(in, out, !name.empty() && name.size() <= 170 && shown.trimmed() == shown,
+                [&](const Dock &d, obs_canvas_t *canvas) {
+        return d ? set(d, canvas, name, obs_data_get_string(in, "kind"), settings, obs_data_get_bool(in, "use"))
+                 : "no_list";
     });
     obs_data_release(settings);
 }
@@ -333,11 +317,8 @@ void vertical_transition_set(obs_data_t *in, obs_data_t *out, void *)
 void vertical_transition_remove(obs_data_t *in, obs_data_t *out, void *)
 {
     const std::string name = obs_data_get_string(in, "name");
-    with_canvas(in, out, !name.empty(), [&](obs_canvas_t *canvas) {
-        const Dock d = dock();
-        const char *state = d ? remove(d, QString::fromStdString(name)) : "no_list";
-        describe(canvas, out);
-        return state;
+    with_canvas(in, out, !name.empty(), [&](const Dock &d, obs_canvas_t *) {
+        return d ? remove(d, QString::fromStdString(name)) : "no_list";
     });
 }
 
@@ -346,11 +327,8 @@ void vertical_transition_scene(obs_data_t *in, obs_data_t *out, void *)
     const char *uuid = obs_data_get_string(in, "sceneUuid");
     const std::string name = obs_data_get_string(in, "name");
     const long long ms = obs_data_get_int(in, "ms");
-    with_canvas(in, out, *uuid && name.size() <= 170 && (!ms || (ms >= 50 && ms <= 20000)), [&](obs_canvas_t *canvas) {
-        const char *state = own(canvas, uuid, name, ms);
-        describe(canvas, out);
-        return state;
-    });
+    with_canvas(in, out, *uuid && name.size() <= 170 && (!ms || (ms >= 50 && ms <= 20000)),
+                [&](const Dock &d, obs_canvas_t *canvas) { return own(d, canvas, uuid, name, ms); });
 }
 } // namespace streamerz
 #else

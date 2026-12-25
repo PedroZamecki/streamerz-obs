@@ -3,6 +3,7 @@
 // Aitum Vertical's lists, and adding, changing or removing a transition (neither OBS's API nor
 // obs-websocket can). The window's own steps run as if the streamer clicked them, without its dialogs.
 #include "streamerz.h"
+#include "canvas.h"
 #include "window.h"
 #include <obs-frontend-api.h>
 #include <QAbstractButton>
@@ -52,10 +53,7 @@ std::vector<Names> vertical_scenes()
     std::vector<Names> all;
     obs_enum_canvases(
         [](void *param, obs_canvas_t *canvas) {
-            obs_canvas_t *main = obs_get_main_canvas();
-            const bool skip = canvas == main;
-            obs_canvas_release(main);
-            if (skip)
+            if (is_main(canvas))
                 return true;
             Names names;
             obs_canvas_enum_scenes(
@@ -204,6 +202,11 @@ void Answers::answer(QDialog *dialog)
     dialog->accept();
 }
 
+bool on_air()
+{
+    return obs_frontend_streaming_active() || obs_frontend_recording_active();
+}
+
 void close_properties()
 {
     for (auto *dialog : window() ? window()->findChildren<QDialog *>() : QList<QDialog *>{}) {
@@ -238,11 +241,6 @@ void describe(obs_data_t *out, obs_source_t *source)
     obs_data_t *settings = obs_source_get_settings(source);
     obs_data_set_obj(out, "settings", settings);
     obs_data_release(settings);
-}
-
-bool on_air()
-{
-    return obs_frontend_streaming_active() || obs_frontend_recording_active();
 }
 } // namespace
 

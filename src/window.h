@@ -14,6 +14,8 @@ bool is(const QObject *object, const char *name);
 QWidget *window();
 // Runs on OBS's window thread and waits for it.
 void on_window(const std::function<void()> &work);
+// Whether it streams or records.
+bool on_air();
 // One of OBS's own transitions by name, with a reference.
 obs_source_t *transition(const char *name);
 
