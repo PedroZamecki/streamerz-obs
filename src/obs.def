@@ -94,7 +94,6 @@ obs_register_source_s
 obs_remove_main_rendered_callback
 obs_remove_tick_callback
 obs_render_canvas_texture_src_color_only
-obs_render_main_texture_src_color_only
 obs_source_configurable
 obs_source_dec_showing
 obs_source_enabled

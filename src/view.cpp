@@ -56,7 +56,7 @@ struct View {
 };
 
 std::mutex lock;
-std::vector<std::shared_ptr<View>> views;
+std::vector<std::unique_ptr<View>> views;
 std::atomic<size_t> open_views{0};
 bool hooked = false;
 
@@ -101,9 +101,7 @@ bool render_shown(obs_source_t *scene)
 {
 #if LIBOBS_API_MAJOR_VER >= 31
     if (obs_canvas_t *canvas = showing(scene)) {
-        obs_canvas_t *main = obs_get_main_canvas();
-        canvas == main ? obs_render_main_texture_src_color_only() : obs_render_canvas_texture_src_color_only(canvas);
-        obs_canvas_release(main);
+        obs_render_canvas_texture_src_color_only(canvas);
         obs_canvas_release(canvas);
         return true;
     }
@@ -270,7 +268,7 @@ void view_open(obs_data_t *in, obs_data_t *out, void *)
         state = "no_scene";
     } else {
         const double k = std::min(1.0, static_cast<double>(edge) / std::max(width, height));
-        auto view = std::make_shared<View>();
+        auto view = std::make_unique<View>();
         view->width = std::max(8u, static_cast<uint32_t>(width * k + .5));
         view->height = std::max(8u, static_cast<uint32_t>(height * k + .5));
         // A reader that names a socket takes textures, when both sides can.
@@ -306,20 +304,20 @@ void view_open(obs_data_t *in, obs_data_t *out, void *)
             if (views.size() >= MAX_VIEWS) {
                 state = "busy";
             } else {
-                views.push_back(view);
-                open_views = views.size();
-                if (!hooked)
-                    obs_add_main_rendered_callback(rendered, nullptr);
-                hooked = true;
                 state = "ready";
                 obs_data_set_string(out, "name", view->memory->name.c_str());
                 obs_data_set_int(out, "width", view->width);
                 obs_data_set_int(out, "height", view->height);
                 obs_data_set_int(out, "stride", stride);
+                views.push_back(std::move(view));
+                open_views = views.size();
+                if (!hooked)
+                    obs_add_main_rendered_callback(rendered, nullptr);
+                hooked = true;
             }
         }
         // Not kept: its textures go now.
-        if (strcmp(state, "ready") != 0) {
+        if (view) {
             obs_enter_graphics();
             streamerz::textures_free(view->textures);
             obs_leave_graphics();
