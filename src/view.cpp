@@ -45,7 +45,8 @@ struct View {
     gs_texrender_t *drawn = nullptr;
     gs_stagesurf_t *stage = nullptr;
     bool staged = false, showing = false;
-    uint64_t asked = 0;
+    // The picture asked for last, and the frame of OBS's it was drawn in.
+    uint64_t asked = 0, frame = 0;
     // The last time a picture was asked for, and whether Streamerz closed the view.
     std::atomic<uint64_t> alive{0};
     std::atomic<bool> closed{false};
@@ -188,7 +189,6 @@ void copy(View &view)
     uint32_t line = 0;
     view.staged = false;
     if (view.textures.drawn[0]) {
-        // A frame went by since it was drawn, so the card is done with it.
         view.header().seq.fetch_add(1, std::memory_order_release);
         return;
     }
@@ -214,12 +214,12 @@ void release(View &view, obs_source_t *scene)
     view.staged = false;
 }
 
-// After OBS drew its own frame, on its graphics thread.
+// After OBS drew its own frame, on its graphics thread. A frame has one call for each canvas.
 void rendered(void *)
 {
     if (!open_views.load(std::memory_order_relaxed))
         return;
-    const uint64_t now = os_gettime_ns();
+    const uint64_t now = os_gettime_ns(), frame = obs_get_video_frame_time();
     // A request being answered holds the lock for a moment: this frame is then left out, never waited for.
     std::unique_lock held(lock, std::try_to_lock);
     if (!held)
@@ -233,15 +233,20 @@ void rendered(void *)
             views.erase(views.begin() + static_cast<long>(i));
             open_views = views.size();
         } else {
-            // One frame draws, the next one copies: the card is never waited for.
+            // One frame draws, the next one copies: the card is never waited for. A texture isn't read here, so
+            // its turn comes as soon as its drawing was sent to the card.
             const uint64_t want = view.header().want.load(std::memory_order_acquire);
-            if (view.staged)
+            const bool later = view.frame != frame;
+            if (view.staged && (later || view.textures.drawn[0]))
                 copy(view);
             if (want != view.asked) {
-                view.asked = want;
-                view.alive = now;
-                show(view, scene, true);
-                draw(view, scene);
+                if (later) {
+                    view.asked = want;
+                    view.frame = frame;
+                    view.alive = now;
+                    show(view, scene, true);
+                    draw(view, scene);
+                }
             } else if (quiet > IDLE) {
                 show(view, scene, false);
             }

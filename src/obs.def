@@ -83,6 +83,7 @@ obs_get_base_effect
 obs_get_main_canvas
 obs_get_proc_handler
 obs_get_source_by_uuid
+obs_get_video_frame_time
 obs_get_video_info
 obs_is_source_configurable
 obs_leave_graphics
