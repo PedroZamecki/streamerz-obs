@@ -34,7 +34,8 @@ static_assert(sizeof(Header) == 32);
 struct Plane {
     size_t size;
     std::vector<uint8_t> blocks;
-    bool changed;
+    // The first and last block that changed since the picture shown, and one past it.
+    size_t from, to;
 };
 
 enum class Next { None, Reading, Ready, Failed };
@@ -108,7 +109,6 @@ bool take_picture(Film &film)
         uint32_t runs;
         if (!take(film.file, &runs) || runs > blocks)
             return false;
-        plane.changed |= runs > 0;
         for (size_t at = 0; runs--;) {
             uint32_t run[2];
             if (!take(film.file, run, 2) || run[0] > blocks - at || run[1] > blocks - at - run[0])
@@ -124,7 +124,9 @@ bool take_picture(Film &film)
                 memcpy(to + i * 16, read + i * 8, 8);
                 memset(to + i * 16 + 8, 0, 8);
             }
+            plane.from = std::min(plane.from, at);
             at += run[1];
+            plane.to = std::max(plane.to, at);
         }
     }
     return true;
@@ -150,7 +152,7 @@ bool open_film(Film &film, const std::string &path)
     const size_t blocks = size_t{(h.width + 3) / 4} * ((h.height + 3) / 4);
     film.planes.clear();
     for (uint32_t i = 0; i < h.planes; i++)
-        film.planes.push_back({i ? size_t{8} : size_t{16}, std::vector<uint8_t>(blocks * 16), true});
+        film.planes.push_back({i ? size_t{8} : size_t{16}, std::vector<uint8_t>(blocks * 16), 0, blocks});
     film.frame = 0;
     if (!take_picture(film))
         return false;
@@ -192,18 +194,33 @@ void read_next(void *param)
     film.next = ok ? Next::Ready : Next::Failed;
 }
 
+// Only the rows that changed go to the card, unless they are most of it. Each round begins with a whole picture: a card
+// that was reset has it right again.
 void show(Film &film)
 {
     const auto &h = film.header;
+    const uint32_t across = (h.width + 3) / 4, down = (h.height + 3) / 4;
     obs_enter_graphics();
     for (size_t i = 0; i < 2; i++) {
-        if (i < film.planes.size() && !std::exchange(film.planes[i].changed, false))
-            continue;
+        if (i < film.planes.size()) {
+            Plane &plane = film.planes[i];
+            const size_t from = std::exchange(plane.from, SIZE_MAX), to = std::exchange(plane.to, 0);
+            if (from >= to)
+                continue;
+            const uint32_t top = static_cast<uint32_t>(from / across), rows = static_cast<uint32_t>((to - 1) / across) + 1 - top;
+            const uint8_t *blocks = &plane.blocks[size_t{top} * across * 16];
+            if (film.frame && rows <= down / 2) {
+                gs_texture_t *part = gs_texture_create(across * 4, rows * 4, GS_DXT5, 1, &blocks, 0);
+                gs_copy_texture_region(film.textures[i], 0, top * 4, part, 0, 0, across * 4, rows * 4);
+                gs_texture_destroy(part);
+                continue;
+            }
+        }
         gs_texture_destroy(film.textures[i]);
         film.textures[i] = nullptr;
         if (i < film.planes.size()) {
             const uint8_t *blocks = film.planes[i].blocks.data();
-            film.textures[i] = gs_texture_create((h.width + 3) / 4 * 4, (h.height + 3) / 4 * 4, GS_DXT5, 1, &blocks, 0);
+            film.textures[i] = gs_texture_create(across * 4, down * 4, GS_DXT5, 1, &blocks, 0);
         }
     }
     obs_leave_graphics();

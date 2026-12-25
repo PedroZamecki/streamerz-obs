@@ -8,6 +8,7 @@ gs_blend_function
 gs_blend_state_pop
 gs_blend_state_push
 gs_clear
+gs_copy_texture_region
 gs_draw_sprite
 gs_draw_sprite_subregion
 gs_effect_create

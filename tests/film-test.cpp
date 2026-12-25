@@ -40,8 +40,8 @@ static std::string head(uint32_t width, uint32_t height, uint32_t rate, uint32_t
     return f;
 }
 
-// 6 by 6, so two blocks each way and an edge that is cut: white, then its first block turns red.
-static std::string film(uint32_t planes)
+// 6 by 6, so two blocks each way and an edge that is cut: white, then one block turns red, the first or another.
+static std::string film(uint32_t planes, uint32_t turned = 0)
 {
     auto f = head(6, 6, 10, 2, planes);
     const auto white = block(255, 16, 32), red = block(64, 31, 16);
@@ -55,7 +55,7 @@ static std::string film(uint32_t planes)
             f += (i == 3 ? half : covered) + rest;
     }
     for (const auto &first : {red, white}) {
-        put(f, 1), put(f, 0), put(f, 1);
+        put(f, 1), put(f, turned), put(f, 1);
         f += first;
         if (planes == 2)
             put(f, 0);
@@ -170,6 +170,11 @@ int main()
         check(near(pixel(5, 5), WHITE), "only what changed is another");
         check(turns(1, 1, WHITE), "and round again");
     }
+
+    write(at("below"), film(1, 3));
+    play(at("below"));
+    check(turns(5, 5, RED) && near(pixel(1, 1), WHITE) && near(pixel(1, 5), WHITE), "a part below goes to its place");
+    check(turns(5, 5, WHITE), "and back");
 
     write(at("through"), film(2));
     play(at("through"));
