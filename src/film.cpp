@@ -18,6 +18,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <d3d11.h>
+#endif
 
 namespace {
 constexpr char MAGIC[8] = {'S', 'Z', 'F', 'I', 'L', 'M', '1', 0};
@@ -194,8 +197,39 @@ void read_next(void *param)
     film.next = ok ? Next::Ready : Next::Failed;
 }
 
-// Inside the graphics context. Only the rows that changed go to the card, unless they are most of it. Each round
-// begins with a whole picture: a card that was reset has it right again.
+// Which rows of blocks to send, and the size of the picture in blocks.
+struct Rows {
+    uint32_t top, count, across, down;
+    const uint8_t *from(const Plane &plane) const { return &plane.blocks[size_t{top} * across * 16]; }
+};
+
+// Asks Direct3D itself. libobs takes a row of these formats to be a quarter as long as it is, so what it makes a
+// texture with comes out wrong below the first row. False where OBS draws with OpenGL.
+bool send_direct(gs_texture_t *&texture, const Plane &plane, const Rows &rows)
+{
+#ifdef _WIN32
+    if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11)
+        return false;
+    if (!texture || gs_texture_get_width(texture) != rows.across * 4 || gs_texture_get_height(texture) != rows.down * 4) {
+        gs_texture_destroy(texture);
+        texture = gs_texture_create(rows.across * 4, rows.down * 4, GS_DXT5, 1, nullptr, 0);
+    }
+    if (!texture)
+        return true;
+    ID3D11DeviceContext *context = nullptr;
+    static_cast<ID3D11Device *>(gs_get_device_obj())->GetImmediateContext(&context);
+    const D3D11_BOX place{0, rows.top * 4, 0, rows.across * 4, (rows.top + rows.count) * 4, 1};
+    context->UpdateSubresource(static_cast<ID3D11Texture2D *>(gs_texture_get_obj(texture)), 0, &place,
+                               rows.from(plane), rows.across * 16, 0);
+    context->Release();
+    return true;
+#else
+    return false;
+#endif
+}
+
+// Inside the graphics context. Only the rows that changed go to the card. Each round begins with a whole picture: a
+// card that was reset has it right again.
 void show(Film &film)
 {
     const uint32_t across = (film.header.width + 3) / 4, down = (film.header.height + 3) / 4;
@@ -209,16 +243,17 @@ void show(Film &film)
         const size_t from = std::exchange(plane.from, SIZE_MAX), to = std::exchange(plane.to, 0);
         if (from >= to)
             continue;
-        uint32_t top = static_cast<uint32_t>(from / across), rows = static_cast<uint32_t>((to - 1) / across) + 1 - top;
-        const bool part = texture && film.frame && rows <= down / 2;
-        if (!part) {
-            top = 0;
-            rows = down;
-        }
-        const uint8_t *blocks = &plane.blocks[size_t{top} * across * 16];
-        gs_texture_t *made = gs_texture_create(across * 4, rows * 4, GS_DXT5, 1, &blocks, 0);
+        const auto top = static_cast<uint32_t>(from / across), end = static_cast<uint32_t>((to - 1) / across) + 1;
+        const Rows whole{0, down, across, down}, changed{top, end - top, across, down};
+        const Rows &rows = texture && film.frame ? changed : whole;
+        if (send_direct(texture, plane, rows))
+            continue;
+        // OpenGL gets them through another texture, unless they are most of the picture.
+        const bool part = rows.count <= down / 2;
+        const uint8_t *blocks = part ? rows.from(plane) : plane.blocks.data();
+        gs_texture_t *made = gs_texture_create(across * 4, (part ? rows.count : down) * 4, GS_DXT5, 1, &blocks, 0);
         if (part)
-            gs_copy_texture_region(texture, 0, top * 4, made, 0, 0, across * 4, rows * 4);
+            gs_copy_texture_region(texture, 0, rows.top * 4, made, 0, 0, across * 4, rows.count * 4);
         else
             std::swap(texture, made);
         gs_texture_destroy(made);

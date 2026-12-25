@@ -20,6 +20,7 @@ gs_enable_blending
 gs_enable_framebuffer_srgb
 gs_framebuffer_srgb_enabled
 gs_get_color_space
+gs_get_device_obj
 gs_get_device_type
 gs_get_render_target
 gs_get_zstencil_target
@@ -45,7 +46,9 @@ gs_texrender_get_texture
 gs_texrender_reset
 gs_texture_create
 gs_texture_destroy
+gs_texture_get_height
 gs_texture_get_obj
+gs_texture_get_width
 gs_viewport_pop
 gs_viewport_push
 obs_add_main_rendered_callback
