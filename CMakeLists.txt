@@ -38,6 +38,8 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/minimum-obs" "${libobs_VERSION}")
 target_compile_features(streamerz-obs PRIVATE cxx_std_17)
 # In the build folder itself with every generator, where Streamerz looks for it: Visual Studio adds a folder.
 set_target_properties(streamerz-obs PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
+# Only what OBS calls has a name in the file.
+set_target_properties(streamerz-obs PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 if(MSVC)
   target_compile_options(streamerz-obs PRIVATE /W4 /WX /utf-8)
   # The C runtime travels inside: a streamer's computer may not have this one.
