@@ -2,35 +2,13 @@
 // Isolated Linux integration test. Uses libobs directly with no OBS profile,
 // network, recording or stream output. Run inside xvfb-run.
 #include "profiler.cpp"
-#include <obs-nix-platform.h>
-#include <X11/Xlib.h>
+#include "isolated.h"
 #include <cstdlib>
 #include <cstdio>
 
-static void check(bool ok, const char *what)
-{
-    if (!ok) {
-        fprintf(stderr, "Failed: %s\n", what);
-        std::exit(1);
-    }
-}
-
 int main()
 {
-    XInitThreads();
-    Display *display = XOpenDisplay(nullptr);
-    check(display, "X display");
-    obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
-    obs_set_nix_platform_display(display);
-    check(obs_startup("en-US", nullptr, nullptr), "libobs");
-    obs_video_info info{};
-    info.graphics_module = "libobs-opengl.so";
-    info.fps_num = 30;
-    info.fps_den = 1;
-    info.base_width = info.output_width = 320;
-    info.base_height = info.output_height = 180;
-    info.output_format = VIDEO_FORMAT_RGBA;
-    check(obs_reset_video(&info) == OBS_VIDEO_SUCCESS, "libobs graphics");
+    const Isolated obs(30);
 
     obs_source_info type{};
     type.type = OBS_SOURCE_TYPE_INPUT;
@@ -101,6 +79,4 @@ int main()
     obs_source_filter_remove(source, filter);
     obs_source_release(filter);
     obs_source_release(source);
-    obs_shutdown();
-    XCloseDisplay(display);
 }

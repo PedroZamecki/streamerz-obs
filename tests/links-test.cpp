@@ -2,19 +2,10 @@
 // Isolated Linux test of the scene link requests: libobs alone, a main scene and a vertical canvas,
 // no OBS profile, network or output. Run inside xvfb-run.
 #include "links.cpp"
-#include <obs-nix-platform.h>
-#include <X11/Xlib.h>
+#include "isolated.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-static void check(bool ok, const char *what)
-{
-    if (!ok) {
-        fprintf(stderr, "Failed: %s\n", what);
-        std::exit(1);
-    }
-}
 
 // OBS runs UI tasks on its window's thread; here there is only this one.
 static void direct(obs_task_t task, void *param, bool)
@@ -58,27 +49,10 @@ static std::string links_of(obs_source_t *scene)
 
 int main()
 {
-    XInitThreads();
-    Display *display = XOpenDisplay(nullptr);
-    check(display, "X display");
-    obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
-    obs_set_nix_platform_display(display);
-    check(obs_startup("en-US", nullptr, nullptr), "libobs");
-    obs_video_info info{};
-    info.graphics_module = "libobs-opengl.so";
-    info.fps_num = 30;
-    info.fps_den = 1;
-    info.base_width = info.output_width = 320;
-    info.base_height = info.output_height = 180;
-    info.output_format = VIDEO_FORMAT_RGBA;
-    check(obs_reset_video(&info) == OBS_VIDEO_SUCCESS, "libobs graphics");
+    const Isolated obs(30);
     obs_set_ui_task_handler(direct);
 
-    obs_video_info tall = info;
-    tall.base_width = tall.output_width = 180;
-    tall.base_height = tall.output_height = 320;
-    obs_canvas_t *vertical = obs_canvas_create("Vertical", &tall, PROGRAM);
-    check(vertical, "vertical canvas");
+    obs_canvas_t *vertical = obs.vertical();
     obs_scene_t *v_game = obs_canvas_scene_create(vertical, "Vertical Game");
     obs_scene_t *v_brb = obs_canvas_scene_create(vertical, "Vertical BRB");
     obs_scene_t *game = obs_scene_create("Game");
@@ -143,7 +117,5 @@ int main()
     obs_scene_release(v_game);
     obs_canvas_remove(vertical);
     obs_canvas_release(vertical);
-    obs_shutdown();
-    XCloseDisplay(display);
     puts("links: ok");
 }
