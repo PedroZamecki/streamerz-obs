@@ -63,6 +63,8 @@ struct Film {
     gs_texture_t *textures[2] = {};
     float since = 0, wait = 0, pause = FIRST_WAIT;
     std::atomic<uint32_t> width{0}, height{0};
+    // Of the picture in the textures: another file's size is known before its first picture is drawn.
+    uint32_t shown_width = 0, shown_height = 0;
 };
 
 // With this module's own C runtime: on Windows it isn't OBS's, whose files are no use here.
@@ -388,6 +390,8 @@ void draw(void *data, gs_effect_t *)
     auto &film = *static_cast<Film *>(data);
     if (claim(film, Next::Due)) {
         show(film);
+        film.shown_width = film.header.width;
+        film.shown_height = film.header.height;
         // A film of one picture stays as it is.
         if (film.header.frames > 1)
             go_on(film);
@@ -414,7 +418,7 @@ void draw(void *data, gs_effect_t *)
     if (film.textures[1])
         gs_effect_set_texture(gs_effect_get_param_by_name(effect, "cover"), film.textures[1]);
     while (gs_effect_loop(effect, film.textures[1] ? "DrawSeeThrough" : "Draw"))
-        gs_draw_sprite_subregion(film.textures[0], 0, 0, 0, film.width, film.height);
+        gs_draw_sprite_subregion(film.textures[0], 0, 0, 0, film.shown_width, film.shown_height);
     gs_blend_state_pop();
     gs_enable_framebuffer_srgb(srgb);
 }
