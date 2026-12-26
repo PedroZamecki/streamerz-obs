@@ -5,7 +5,7 @@
 //   life          off, hidden, bad requests, failures, events, closing in the middle
 //   long [N]      N pictures, and the memory after them
 //   bench ...     what it costs here (docs/FACE.md)
-//   film OUT      raw 720p pictures of every look on a moving head
+//   film OUT 1/3  raw 720p pictures of every look on a moving head
 #include "stage.h"
 #include "timing.h"
 #include <cmath>
@@ -469,8 +469,11 @@ int main(int argc, char **argv)
         test_life();
     else if (part == "long")
         test_long(argc > 2 ? unsigned(atoi(argv[2])) : 4000);
-    else if (part == "film" && argc > 2)
-        film(argv[2]);
+    else if (part == "film" && argc > 2) {
+        unsigned one = 1, of = 1;
+        check(argc < 4 || (sscanf(argv[3], "%u/%u", &one, &of) == 2 && one && one <= of), "film OUT 1/3");
+        film(argv[2], one, of);
+    }
     else
         return fprintf(stderr, "looks, life, long, bench or film\n"), 2;
     close();

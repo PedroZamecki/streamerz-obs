@@ -227,16 +227,28 @@ static int bench(int count, char **args)
 }
 
 // Every look on a moving head, as the real tracker sees it, for ffmpeg.
-static void film(const char *path)
+struct Counted : face::Tracker {
+    std::unique_ptr<face::Tracker> real = face::cpu_tracker();
+    face::Seen read(const face::Frame &frame) override
+    {
+        auto seen = real->read(frame);
+        ++looks;
+        return seen;
+    }
+};
+static void film(const char *path, unsigned part, unsigned parts)
 {
     scripted();
-    face::factory = face::cpu_tracker;
+    face::factory = []() -> std::unique_ptr<face::Tracker> { return std::make_unique<Counted>(); };
     open();
     obs_source_inc_showing(camera);
     std::ofstream file(path, std::ios::binary);
     constexpr unsigned each = 48;
     unsigned n = 0;
-    for (auto &[id, text] : face::gallery()) {
+    auto &gallery = face::gallery();
+    for (size_t k = gallery.size() * (part - 1) / parts; k < gallery.size() * part / parts; ++k) {
+        auto &[id, text] = gallery[k];
+        n = unsigned(k) * each;
         std::vector<fixture::Head> all;
         auto act = acting(text, false);
         for (unsigned i = 0; i < each; ++i, ++n) {
@@ -257,7 +269,6 @@ static void film(const char *path)
             if (!i)
                 put(id);
             run(1);
-            os_sleep_ms(6);
             auto pixels = frame();
             file.write(reinterpret_cast<const char *>(pixels.data()), std::streamsize(pixels.size() * 4));
             check(bool(file), "write the film");
