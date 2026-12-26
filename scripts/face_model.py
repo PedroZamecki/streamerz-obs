@@ -1,4 +1,4 @@
-"""Read only the two pinned MediaPipe graphs using the FlatBuffers table layout."""
+"""Turn the pinned MediaPipe face models and mesh into ncnn graphs and C++ headers. Standard library only."""
 from pathlib import Path
 import struct
 import sys
@@ -64,16 +64,6 @@ class Graph:
 
     def data(self, i):
         return self.buffers[self.tensors[i].scalar(2)]
-
-    def show(self):
-        from collections import Counter
-        print('input',self.inputs,'output',self.outputs,Counter(op[0] for op in self.ops))
-        for i in self.inputs+self.outputs:
-            print(i,self.tensors[i].raw(3),self.shape(i))
-        for n,(code,ins,outs,opt) in enumerate(self.ops):
-            if code!=6:
-                print(n,code,ins,outs,[self.shape(i) for i in ins],self.shape(outs[0]),
-                      [opt.scalar(j,'B') for j in range(6)] if opt else None)
 
 
 # Stop before the detector's NHWC reshapes. Decode the two scales directly
@@ -171,6 +161,130 @@ def convert(source, path, outputs):
     path.with_suffix('.bin').write_bytes(model)
 
 
+def expressions(source, path):
+    """A mixer of 97 tokens by 64. The caller centres and scales the points first, and reads the first token."""
+    g = Graph(source)
+    constant = {outs[0]: g.data(ins[0]) for code, ins, outs, _ in g.ops if code == 6}
+
+    def half(i):
+        return struct.unpack(f'<{len(constant[i])//2}e', constant[i])
+
+    layers, model, blobs = [], bytearray(), 0
+
+    def add(kind, name, ins, outs, params=''):
+        nonlocal blobs
+        layers.append(' '.join([kind, name, str(len(ins)), str(len(outs)), *ins, *outs, params]).rstrip())
+        blobs += len(outs)
+
+    def dense(name, before, op, relu):
+        _, ins, _, _ = op
+        shape = g.shape(ins[1])
+        params = f'0={shape[0]} 1=1 2={shape[0]*shape[3]}'+(' 9=1' if relu else '')
+        add('InnerProduct', name, [before], [name], params)
+        model.extend(struct.pack('<I', 0x01306b47)+constant[ins[1]])
+        model.extend(bytes(-len(model) % 4))
+        bias = half(ins[2])
+        model.extend(struct.pack(f'<{len(bias)}f', *bias))
+
+    full = [op for op in g.ops if op[0] == 3]
+    gains = [i for code, ins, _, _ in g.ops if code == 18 for i in ins if len(constant.get(i, b'')) == 128]
+    scale, = [half(i)[0] for code, ins, _, _ in g.ops if code == 18 for i in ins if len(constant.get(i, b'')) == 2]
+    token, = [half(ins[0]) for code, ins, _, _ in g.ops if code == 2]
+    eps, = {half(i)[0] for code, ins, _, _ in g.ops if code == 0 for i in ins if len(constant.get(i, b'')) == 2}
+    if len(full) != 19 or len(gains) != 8:
+        raise ValueError('unexpected expression graph')
+    add('Input', 'points', [], ['points'])
+    dense('mix', 'points', full[0], False)
+    add('Permute', 'turn', ['mix'], ['turn'], '0=1')
+    dense('embed', 'turn', full[1], False)
+    add('MemoryData', 'token', [], ['token'], '0=64 1=1')
+    model.extend(struct.pack('<64f', *token))
+    add('Concat', 'x0', ['token', 'embed'], ['x0'], '0=0')
+    for n in range(8):
+        x, y = f'x{n}', f'x{n+1}'
+        add('Split', x+'s', [x], [x+'a', x+'b'])
+        add('LayerNorm', x+'n', [x+'a'], [x+'n'], f'0=64 1={eps:.9g} 2=1')
+        model.extend(struct.pack('<64f', *half(gains[n]))+bytes(256))
+        inner = x+'n'
+        if n % 2 == 0:
+            add('Permute', x+'t', [inner], [x+'t'], '0=1')
+            inner = x+'t'
+        dense(x+'e', inner, full[2+2*n], True)
+        dense(x+'f', x+'e', full[3+2*n], False)
+        inner = x+'f'
+        if n % 2 == 0:
+            add('Permute', x+'u', [inner], [x+'u'], '0=1')
+            inner = x+'u'
+        add('BinaryOp', y, [x+'b', inner], [y], '0=0')
+    dense('scores', 'x8', full[18], False)
+    param = f'7767517\n{len(layers)} {blobs}\n'+'\n'.join(layers)+'\n'
+    path.with_suffix('.param').write_text(param, encoding='ascii', newline='\n')
+    path.with_suffix('.bin').write_bytes(model)
+    return scale
+
+
+def number(data, p):
+    value = shift = 0
+    while True:
+        byte = data[p]
+        p += 1
+        value |= (byte & 127) << shift
+        shift += 7
+        if byte < 128:
+            return value, p
+
+
+def fields(data):
+    """The fields of a Protocol Buffers message."""
+    p = 0
+    while p < len(data):
+        key, p = number(data, p)
+        if key & 7 == 0:
+            value, p = number(data, p)
+        elif key & 7 == 2:
+            size, p = number(data, p)
+            value = data[p:p+size]
+            p += size
+        else:
+            value, = struct.unpack_from('<f', data, p)
+            p += 4
+        yield key >> 3, value
+
+
+def mesh(source, header):
+    """The canonical face: points, places on the skin, triangles, and how much each point tells of the head's pose."""
+    vertices, triangles, weights = [], [], []
+    for field, value in fields(source.read_bytes()):
+        if field == 1:
+            for part, v in fields(value):
+                if part == 3:
+                    vertices.append(v)
+                elif part == 4:
+                    triangles.append(v)
+        elif field == 2:
+            entry = dict(fields(value))
+            weights.append((entry[1], entry[2]))
+    if len(vertices) != 468*5 or len(triangles) != 898*3 or len(weights) != 33:
+        raise ValueError('unexpected mesh')
+
+    def rows(values, n):
+        return ',\n'.join(','.join(map(str, values[i:i+n])) for i in range(0, len(values), n))
+
+    header.write('#pragma once\nnamespace face {\n')
+    header.write('constexpr unsigned mesh_points = 468, mesh_triangles = 898;\n')
+    header.write('// x, y, z in centimetres (right, up, to the camera), then the place on the skin.\n')
+    header.write('constexpr float mesh_vertices[] = {\n'+rows([f'{v:.6f}f' for v in vertices], 10)+'};\n')
+    header.write('constexpr unsigned short mesh_indices[] = {\n'+rows(triangles, 24)+'};\n')
+    header.write('struct Hold { unsigned point; float weight; };\nconstexpr Hold mesh_holds[] = {\n')
+    header.write(rows([f'{{{i},{w:.7f}f}}' for i, w in weights], 6)+'};\n}\n')
+
+
+PINS = {
+    'face_blendshapes.tflite': '4f36dded049db18d76048567439b2a7f58f1daabc00d78bfe8f3ad396a2d2082',
+    'geometry_pipeline_metadata_landmarks.binarypb': 'bdbcda96dfcb7da883da124aaa2c55dee49770d934f0fcc71747f8c21bdc75b4',
+}
+
+
 if __name__ == '__main__':
     import hashlib
     folder = Path(sys.argv[2])
@@ -180,8 +294,15 @@ if __name__ == '__main__':
         if hashlib.sha256(source.read_bytes()).hexdigest() != expected:
             raise SystemExit('Wrong model: '+name)
         convert(source, folder/name, outputs)
+    for name, expected in PINS.items():
+        if hashlib.sha256((Path(sys.argv[1])/name).read_bytes()).hexdigest() != expected:
+            raise SystemExit('Wrong model: '+name)
+    scale = expressions(Path(sys.argv[1])/'face_blendshapes.tflite', folder/'face_blendshapes')
+    with (folder/'mesh.h').open('w', encoding='ascii', newline='\n') as header:
+        mesh(Path(sys.argv[1])/'geometry_pipeline_metadata_landmarks.binarypb', header)
     with (folder/'weights.h').open('w', encoding='ascii', newline='\n') as header:
-        for name in MODELS:
+        header.write(f'constexpr float expression_scale = {scale}f;\n')
+        for name in [*MODELS, 'face_blendshapes']:
             param = (folder/(name+'.param')).read_text()
             # MSVC limits a single literal to 16 KiB.
             header.write(f'static const char {name}_graph[] =\n')

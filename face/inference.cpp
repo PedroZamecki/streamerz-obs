@@ -1,220 +1,235 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Google's face detector, landmarks and expressions, run by ncnn on one thread of the processor.
 #include "inference.h"
 #include "weights.h"
+#include <chrono>
 #include <net.h>
 #include <stdexcept>
-#if NCNN_VULKAN
-#include <gpu.h>
-#endif
 
-namespace face {
-namespace {
-struct Crop {
-    float x, y, side, angle;
-    Point map(float u, float v) const
-    {
-        float c=std::cos(angle)*side, s=std::sin(angle)*side;
-        return {x+c*u-s*v,y+s*u+c*v};
-    }
-};
-
-// Letterbox the detector input. For tracking, sample the rotated square from
-// the original thumbnail, keeping the two graphs' normalization separate.
-ncnn::Mat input(const Frame &frame, Crop crop, int size, bool detector)
+namespace face
 {
-    ncnn::Mat result(size,size,3);
-    float *planes[] = {result.channel(0),result.channel(1),result.channel(2)};
-    float scale = detector ? 1/127.5f : 1/255.f;
-    float offset = detector ? -1.f : 0.f;
-    auto origin = crop.map(.5f/size-.5f,.5f/size-.5f);
-    float dx=std::cos(crop.angle)*crop.side/size;
-    float dy=std::sin(crop.angle)*crop.side/size;
-    for (int y=0;y<size;++y) {
-        float px = origin.x-y*dy-.5f, py = origin.y+y*dx-.5f;
-        for (int x=0;x<size;++x,px+=dx,py+=dy) {
-            int i=y*size+x;
-            float fx=std::clamp(px,0.f,float(width-1)), fy=std::clamp(py,0.f,float(height-1));
-            unsigned a=unsigned(fx), b=unsigned(fy);
-            fx-=a;
-            fy-=b;
-            unsigned right=a+1<width?4:0, down=b+1<height?4*width:0;
-            auto p=frame.rgba.data()+4*(b*width+a);
-            for (unsigned k=0;k<3;++k,++p) {
-                float top=p[0]+fx*(p[right]-p[0]);
-                float bottom=p[down]+fx*(p[down+right]-p[down]);
-                planes[k][i]=(top+fy*(bottom-top))*scale+offset;
-            }
+namespace
+{
+ncnn::Mat input(const uint8_t *rgba, int size, float scale, float offset)
+{
+    ncnn::Mat out(size, size, 3);
+    for (int k = 0; k < 3; ++k) {
+        float *plane = out.channel(k);
+        for (int y = 0; y < size; ++y) {
+            auto row = rgba + size_t(y) * crop_size * 4 + k;
+            for (int x = 0; x < size; ++x)
+                *plane++ = row[x * 4] * scale + offset;
         }
     }
-    return result;
+    return out;
 }
-
-struct Candidate {
-    Crop crop{};
-    float score = 0;
-};
 
 struct Model {
     ncnn::Net net;
-    Model(bool gpu, const char *param, const uint32_t *weights, size_t bytes)
+    Model(const char *param, const uint32_t *weights, size_t bytes)
     {
-        net.opt.num_threads=1;
-        net.opt.use_vulkan_compute=gpu;
-        if (net.load_param_mem(param) || net.load_model(reinterpret_cast<const unsigned char*>(weights))!=bytes)
-            throw std::runtime_error("Invalid camera model");
+        net.opt.num_threads = 1;
+        if (net.load_param_mem(param) || net.load_model(reinterpret_cast<const unsigned char *>(weights)) != bytes)
+            throw std::runtime_error("invalid face model");
     }
-    ncnn::Extractor start(const ncnn::Mat &data)
+    ncnn::Extractor start(const char *name, const ncnn::Mat &data)
     {
-        auto run=net.create_extractor();
-        if (run.input("v0",data))
-            throw std::runtime_error("Invalid camera input");
+        auto run = net.create_extractor();
+        if (run.input(name, data))
+            throw std::runtime_error("invalid face input");
         return run;
     }
 };
 
-ncnn::Mat output(ncnn::Extractor &run,const char *name)
+ncnn::Mat output(ncnn::Extractor &run, const char *name)
 {
     ncnn::Mat out;
-    if (run.extract(name,out) || out.empty())
-        throw std::runtime_error("Camera inference failed");
+    if (run.extract(name, out) || out.empty())
+        throw std::runtime_error("face model failed");
     return out;
 }
 
-class Landmarker final : public Tracker {
-    Model detector, landmarks;
-    std::array<Crop,limit> regions{};
-    std::array<unsigned,limit> tracking{};
-    unsigned serial=0;
-    uint64_t last=0;
+// The points the expression model was trained on, in its order.
+constexpr unsigned short told[] = {
+    0,   1,   4,   5,   6,   7,   8,   10,  13,  14,  17,  21,  33,  37,  39,  40,  46,  52,  53,  54,  55,
+    58,  61,  63,  65,  66,  67,  70,  78,  80,  81,  82,  84,  87,  88,  91,  93,  95,  103, 105, 107, 109,
+    127, 132, 133, 136, 144, 145, 146, 148, 149, 150, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163,
+    168, 172, 173, 176, 178, 181, 185, 191, 195, 197, 234, 246, 249, 251, 263, 267, 269, 270, 276, 282, 283,
+    284, 285, 288, 291, 293, 295, 296, 297, 300, 308, 310, 311, 312, 314, 317, 318, 321, 323, 324, 332, 334,
+    336, 338, 356, 361, 362, 365, 373, 374, 375, 377, 378, 379, 380, 381, 382, 384, 385, 386, 387, 388, 389,
+    390, 397, 398, 400, 402, 405, 409, 415, 454, 466, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477};
+static_assert(sizeof(told) / sizeof(*told) == 146);
 
-    void detect(const Frame &frame)
+class Landmarker final : public Tracker
+{
+    Model detector{face_detector_graph, face_detector_weights, sizeof(face_detector_weights)};
+    Model landmarks{face_landmarks_detector_graph, face_landmarks_detector_weights,
+                    sizeof(face_landmarks_detector_weights)};
+    std::unique_ptr<Model> blendshapes;
+    std::array<unsigned, limit> serials{};
+    std::array<Point, limit> centre{};
+    std::array<float, limit> size{};
+    unsigned serial = 0;
+
+    // The best places that look like a face and aren't followed yet.
+    void detect(const Frame &frame, Seen &seen)
     {
-        constexpr float edge=float(width);
-        auto run=detector.start(input(frame,{width*.5f,height*.5f,edge,0},128,true));
-        std::array<Candidate,896> candidates{};
-        unsigned count=0;
-        for (int grid : {16,8}) {
-            auto scores=output(run,grid==16?"score16":"score8");
-            auto boxes=output(run,grid==16?"box16":"box8");
-            if (scores.w!=grid || scores.h!=grid || boxes.c!=16*scores.c)
-                throw std::runtime_error("Invalid detector output");
-            for (int a=0;a<scores.c;++a) {
-                const float *channel=scores.channel(a);
-                for (int i=0;i<grid*grid;++i) {
-                    // Logit 0.4 is a probability just under 60 percent.
-                    if (!(channel[i]>.4f))
+        struct Candidate {
+            Crop crop;
+            float score;
+        };
+        auto run = detector.start("v0", input(frame.pixels.data(), wide_size, 1 / 127.5f, -1));
+        std::vector<Candidate> found;
+        for (int grid : {16, 8}) {
+            auto scores = output(run, grid == 16 ? "score16" : "score8");
+            auto boxes = output(run, grid == 16 ? "box16" : "box8");
+            if (scores.w != grid || scores.h != grid || boxes.c != 16 * scores.c)
+                throw std::runtime_error("invalid detector output");
+            for (int a = 0; a < scores.c; ++a) {
+                const float *channel = scores.channel(a);
+                for (int i = 0; i < grid * grid; ++i) {
+                    // A logit: 0.4 is nearly 60 in 100.
+                    if (!(channel[i] > .4f))
                         continue;
-                    auto at=[&](int k) {return boxes.channel(16*a+k)[i]*edge/128;};
-                    float x=((i%grid+.5f)/grid-.5f)*edge+width*.5f+at(0);
-                    float y=((i/grid+.5f)/grid-.5f)*edge+height*.5f+at(1);
-                    float side=1.5f*std::max(at(2),at(3));
-                    if (x<0 || x>=width || y<0 || y>=height || !(side>=12 && side<2*width))
+                    auto at = [&](int k) { return boxes.channel(16 * a + k)[i] / wide_size; };
+                    float x = (i % grid + .5f) / grid - .5f, y = (float(i / grid) + .5f) / grid - .5f;
+                    auto p = frame.wide.map(x + at(0), y + at(1));
+                    float side = 1.5f * frame.wide.side * std::max(at(2), at(3));
+                    if (p.x < 0 || p.y < 0 || p.x >= frame.w || p.y >= frame.h || !(side >= 24 && side < 3 * frame.w))
                         continue;
-                    float angle=std::atan2(at(7)-at(5),at(6)-at(4));
-                    candidates[count++]={{x,y,side,angle},channel[i]};
+                    found.push_back({{p.x, p.y, side, std::atan2(at(7) - at(5), at(6) - at(4))}, channel[i]});
                 }
             }
         }
-        std::sort(candidates.begin(),candidates.begin()+count,[](auto a, auto b){return a.score>b.score;});
-        for (unsigned j=0;j<count;++j) {
-            auto c=candidates[j].crop;
-            bool overlap=false;
-            unsigned slot=limit;
-            for (unsigned i=0;i<frame.faces;++i) {
-                if (!tracking[i]) {
-                    slot=std::min(slot,i);
-                    continue;
-                }
-                auto p=regions[i];
-                float dx=p.x-c.x,dy=p.y-c.y,radius=.28f*(p.side+c.side);
-                overlap |= dx*dx+dy*dy < radius*radius;
+        std::sort(found.begin(), found.end(), [](auto &a, auto &b) { return a.score > b.score; });
+        auto close = [](Point a, float s, const Crop &b) {
+            return std::hypot(a.x - b.x, a.y - b.y) < .28f * (s + b.side);
+        };
+        for (auto &c : found) {
+            unsigned free = limit;
+            bool known = false;
+            for (unsigned i = 0; i < frame.faces; ++i) {
+                if (seen.faces[i].serial)
+                    known |= close(centre[i], size[i], c.crop);
+                else if (seen.next[i].side > 0)
+                    known |= close({seen.next[i].x, seen.next[i].y, 0}, seen.next[i].side, c.crop);
+                else
+                    free = std::min(free, i);
             }
-            if (slot==limit)
+            if (free == limit)
                 break;
-            if (!overlap) {
-                regions[slot]=c;
-                tracking[slot]=++serial;
-            }
+            if (!known)
+                seen.next[free] = c.crop;
         }
     }
 
-    bool track(const Frame &frame, unsigned slot, Face &f)
+    bool follow(const Frame &frame, unsigned slot, Face &f)
     {
-        auto crop=regions[slot];
-        auto run=landmarks.start(input(frame,crop,256,false));
-        auto presence=output(run,"presence");
-        if (!(presence[0]>0))
+        auto &crop = frame.crops[slot];
+        auto run = landmarks.start("v0", input(frame.crop(slot), crop_size, 1 / 255.f, 0));
+        if (!(output(run, "presence")[0] > 0))
             return false;
-        auto points=output(run,"points");
-        if (points.c!=1434)
-            throw std::runtime_error("Invalid landmark output");
-        float x0=width,x1=0,y0=height,y1=0;
-        for (unsigned i=0;i<f.points.size();++i) {
-            auto coord=[&](int k) {return points.channel(3*i+k)[0]/256.f;};
-            auto p=crop.map(coord(0)-.5f,coord(1)-.5f);
-            if (!std::isfinite(p.x+p.y+coord(2)))
+        auto at = output(run, "points");
+        if (at.c != points * 3)
+            throw std::runtime_error("invalid landmark output");
+        for (unsigned i = 0; i < points; ++i) {
+            auto coord = [&](int k) { return at.channel(3 * i + k)[0] / crop_size; };
+            auto p = crop.map(coord(0) - .5f, coord(1) - .5f);
+            p.z = -coord(2) * crop.side;
+            if (!std::isfinite(p.x + p.y + p.z))
                 return false;
-            x0=std::min(x0,p.x); x1=std::max(x1,p.x);
-            y0=std::min(y0,p.y); y1=std::max(y1,p.y);
-            f.points[i]={p.x/width,p.y/height,coord(2)*crop.side/width};
+            f.at[i] = p;
         }
-        auto &p=f.points;
-        auto axis=p[263]-p[33];
-        float side=1.5f*std::max(x1-x0,y1-y0);
-        if (!(side>=12 && side<2*width) || x1<0 || x0>=width || y1<0 || y0>=height)
+        auto next = region(f.at);
+        if (!(next.side >= 24 && next.side < 4 * frame.w) || next.x < 0 || next.y < 0 || next.x >= frame.w ||
+            next.y >= frame.h)
             return false;
-        regions[slot]={(x0+x1)*.5f,(y0+y1)*.5f,side,std::atan2(axis.y*height,axis.x*width)};
-        auto dist=[&](int a,int b) {
-            auto d=p[a]-p[b];
-            return std::hypot(d.x*width,d.y*height);
-        };
-        float span=dist(33,263);
-        if (span<3)
-            return false;
-        auto score=[](float v){return std::clamp(v,0.f,1.f);};
-        // Four dimensionless measurements avoid running the separate
-        // expression network on every crop.
-        f.scores[Mouth]=score((dist(13,14)/span-.05f)*7);
-        f.scores[Brows]=score(((dist(105,159)+dist(334,386))*.5f/span-.145f)*10);
-        f.scores[Smile]=score((dist(61,291)/span-.49f)*6);
-        f.scores[Blink]=score((.075f-(dist(159,145)+dist(386,374))*.5f/span)*22);
-        f.serial=tracking[slot];
+        // Two places that grew into the same face: the older one stays.
+        for (unsigned i = 0; i < slot; ++i)
+            if (serials[i] && std::hypot(centre[i].x - next.x, centre[i].y - next.y) < .2f * (size[i] + next.side))
+                return false;
+        centre[slot] = {next.x, next.y, 0};
+        size[slot] = next.side;
         return true;
     }
 
-public:
-    explicit Landmarker(bool gpu) :
-        detector(gpu,face_detector_graph,face_detector_weights,sizeof(face_detector_weights)),
-        landmarks(gpu,face_landmarks_detector_graph,face_landmarks_detector_weights,sizeof(face_landmarks_detector_weights)) {}
-    Faces read(const Frame &frame) override
+    void express(Face &f)
     {
-        Faces result{};
-        if (frame.time-last>500000000)
-            tracking={};
-        last=frame.time;
-        for (unsigned i=frame.faces;i<limit;++i)
-            tracking[i]=0;
-        if (std::find(tracking.begin(),tracking.begin()+frame.faces,0)!=tracking.begin()+frame.faces)
-            detect(frame);
-        for (unsigned i=0;i<frame.faces;++i)
-            if (tracking[i] && !track(frame,i,result[i]))
-                tracking[i]=0;
-        return result;
+        if (!blendshapes)
+            blendshapes = std::make_unique<Model>(face_blendshapes_graph, face_blendshapes_weights,
+                                                  sizeof(face_blendshapes_weights));
+        constexpr int n = sizeof(told) / sizeof(*told);
+        ncnn::Mat in(n, 2);
+        Point middle;
+        for (auto i : told)
+            middle = middle + f.at[i] * (1.f / n);
+        float reach = 0;
+        for (auto i : told)
+            reach += std::hypot(f.at[i].x - middle.x, f.at[i].y - middle.y) / n;
+        float k = expression_scale / std::max(reach, 1e-3f);
+        for (int i = 0; i < n; ++i) {
+            in.row(0)[i] = (f.at[told[i]].x - middle.x) * k;
+            in.row(1)[i] = (f.at[told[i]].y - middle.y) * k;
+        }
+        auto run = blendshapes->start("points", in);
+        auto out = output(run, "scores");
+        if (out.w != 52)
+            throw std::runtime_error("invalid expression output");
+        auto s = [&](int i) { return 1 / (1 + std::exp(-out.row(0)[i])); };
+        float left = s(9), right = s(10);
+        f.scores[Mouth] = s(25);
+        f.scores[Brows] = std::max(s(3), (s(4) + s(5)) / 2);
+        f.scores[Smile] = (s(44) + s(45)) / 2;
+        f.scores[Blink] = std::min(left, right);
+        f.scores[WinkLeft] = std::max(0.f, left - right);
+        f.scores[WinkRight] = std::max(0.f, right - left);
+        f.scores[Kiss] = s(38);
+    }
+
+  public:
+    Seen read(const Frame &frame) override
+    {
+        Seen seen;
+        float sum = 0;
+        unsigned count = 0;
+        for (unsigned i = 0; i < limit; ++i) {
+            if (i >= frame.faces || !(frame.crops[i].side > 0) || !follow(frame, i, seen.faces[i])) {
+                serials[i] = 0;
+                continue;
+            }
+            // A cut-out follows the same face as the one before, or starts a new one.
+            if (!serials[i])
+                serials[i] = ++serial;
+            seen.faces[i].serial = serials[i];
+            if (!i) {
+                // How light the middle of the face is, so that what is drawn on it can match.
+                auto p = frame.crop(i);
+                for (unsigned y = 88; y < 176; y += 8)
+                    for (unsigned x = 80; x < 176; x += 8, ++count) {
+                        auto q = p + (y * crop_size + x) * 4;
+                        sum += .3f * q[0] + .59f * q[1] + .11f * q[2];
+                    }
+            }
+        }
+        seen.light = count ? sum / float(count) / 255 : 0;
+        if (frame.expressions) {
+            auto start = std::chrono::steady_clock::now();
+            for (auto &f : seen.faces)
+                if (f.serial)
+                    express(f);
+            seen.expressionUs = unsigned(std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count());
+        } else {
+            blendshapes.reset();
+        }
+        if (frame.wide.side > 0)
+            detect(frame, seen);
+        return seen;
     }
 };
 } // namespace
 
 std::unique_ptr<Tracker> cpu_tracker()
 {
-    return std::make_unique<Landmarker>(false);
-}
-
-std::unique_ptr<Tracker> vulkan_tracker()
-{
-#if NCNN_VULKAN
-    if (ncnn::get_gpu_count()>0)
-        return std::make_unique<Landmarker>(true);
-#endif
-    return {};
+    return std::make_unique<Landmarker>();
 }
 } // namespace face
