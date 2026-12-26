@@ -87,6 +87,12 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 
 `scripts/on-card.sh CMD` runs a test on the real graphics card, under a compositor without a screen (it needs sway).
 
+### In a whole OBS
+
+The same build makes `drawn-camera`, a plugin that adds a camera with the drawn head to OBS (**Drawn head** in the list of
+sources). It sways, smiles, goes away and comes back, and no device is opened. Streamerz's `dev/test-face-module.py BUILD`
+starts a private OBS with it and this module, and checks looks, words, a crash of OBS and what is left behind.
+
 ### One minute benchmark
 
 ```sh
