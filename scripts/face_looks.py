@@ -1,0 +1,37 @@
+"""Check the looks of the face filters and put them, with the drawing code, into C++ headers."""
+import json
+import sys
+from pathlib import Path
+
+FACE = Path(__file__).resolve().parents[1]/'face'
+GROUPS = ('animals', 'glasses', 'hats', 'makeup', 'paint', 'shape', 'magic', 'season', 'colour')
+
+
+def text(value):
+    """As string literals: MSVC takes 16 KiB in one and 64 KiB in all."""
+    if len(value) > 60000:
+        raise SystemExit('too long for one text')
+    return '\n'.join('R"look('+value[i:i+8000]+')look"' for i in range(0, len(value), 8000))
+
+
+def looks():
+    out = []
+    for path in sorted((FACE/'looks').glob('*.json')):
+        look = json.loads(path.read_text(encoding='utf-8'))
+        if look.get('id') != path.stem or look.get('group') not in GROUPS:
+            raise SystemExit(f'{path.name}: the id is the name of the file, the group one of {", ".join(GROUPS)}')
+        out.append(look)
+    return sorted(out, key=lambda look: (GROUPS.index(look['group']), look['id']))
+
+
+if __name__ == '__main__':
+    folder = Path(sys.argv[1])
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder/'looks.h').open('w', encoding='utf-8', newline='\n') as header:
+        header.write('#pragma once\nnamespace face {\nstruct Drawn { const char *id, *text; };\nconstexpr Drawn looks[] = {\n')
+        for look in looks():
+            header.write(f'{{"{look["id"]}", {text(json.dumps(look, separators=(",", ":")))}}},\n')
+        header.write('};\n}\n')
+    with (folder/'effect.h').open('w', encoding='utf-8', newline='\n') as header:
+        drawing = (FACE/'draw.effect').read_text(encoding='utf-8')
+        header.write('#pragma once\nnamespace face {\nconstexpr char drawing[] =\n'+text(drawing)+';\n}\n')

@@ -1,0 +1,16 @@
+{
+  "id": "dragon", "group": "magic", "on": "forehead", "fit": true,
+  "parts": [
+    {"shape": "tube", "round": 8, "line": [[0, 0, 0], [1.4, 1.6, -1], [2.2, 3.4, -2.6], [2.2, 5.2, -4.4]], "radius": [1.1, 0.95, 0.6, 0.04], "at": [4.2, 9, 0], "mirror": true, "color": "#3c2a22", "to": "#e8d3a2", "shine": 0.6},
+    {"shape": "plate", "round": 3, "line": [[0, 0], [1, 0.9], [0, 2.2], [-1, 0.9]], "thick": 0.3, "puff": 0.4, "at": [0, 8.6, 4.2], "turn": [-30, 0, 0], "color": "#1f8a5a", "to": "#5fe0a0", "shine": 0.8, "dye": true}
+  ],
+  "paint": [
+    {"mode": "cover", "line": [[3.6, 5.6], [6.6, 6.4], [9.6, 4.4], [10, 0], [7.8, -3.4], [6, -1.6], [6.4, 1.6]], "mirror": true, "color": "#1f8a5a", "strength": 0.72, "soft": 1.6, "dye": true},
+    {"mode": "cover", "line": [[7, 4.2], [7.8, 3.5], [8.6, 4.2]], "closed": false, "width": 0.24, "mirror": true, "color": "#0d5236", "strength": 0.8, "soft": 0.14},
+    {"mode": "cover", "line": [[7.4, 2.4], [8.2, 1.7], [9, 2.4]], "closed": false, "width": 0.24, "mirror": true, "color": "#0d5236", "strength": 0.8, "soft": 0.14},
+    {"mode": "cover", "line": [[6.8, 0.8], [7.6, 0.1], [8.4, 0.8]], "closed": false, "width": 0.24, "mirror": true, "color": "#0d5236", "strength": 0.8, "soft": 0.14},
+    {"mode": "cover", "line": [[7.2, -1], [8, -1.7], [8.8, -1]], "closed": false, "width": 0.24, "mirror": true, "color": "#0d5236", "strength": 0.8, "soft": 0.14},
+    {"mode": "cover", "on": "upper lash", "width": 0.3, "mirror": true, "color": "#0a1a14", "soft": 0.1}
+  ],
+  "magic": [{"what": "fire", "from": "mouth", "when": "mouth"}]
+}

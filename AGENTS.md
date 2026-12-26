@@ -35,3 +35,19 @@ rules are the same in all of them.
 - `component.json` tells Streamerz what a release needs. `SHA256SUMS` lists every file and is signed with the
   Ed25519 key in the `release` environment. Streamerz pins its public half, in `release-key.pub` here.
 - Changing the key needs a Streamerz release that trusts the new one first.
+
+## Optional camera filter
+
+- `streamerz-face` is a separate module and vendor. Keep it out of the ordinary module's
+  sources, build identity, dependencies and downloads. The main module's rules stay in force.
+- Only an applied filter on a visible camera may run one low priority worker. Keep one frame
+  in flight. Never wait for inference or for a graphics fence in the render callback. Queue
+  destruction with OBS, discard stale results and release the worker and textures on hide.
+- Keep camera pixels, coordinates and scores in process memory only. Never write, log, expose
+  or transmit them. Send requested edge names and the OBS source name only.
+- Tests use the drawn head (`tests/head.h`), never a picture of a person, a camera or the screen in use. The scripted
+  tracker (`tests/stage.h`) never gets into the module.
+- Measure a change with `face-test bench` on a real card (`scripts/on-card.sh`), and look at every look with
+  `scripts/face-gallery.sh`. Put the numbers in `docs/FACE.md`.
+- A look is data (`docs/LOOKS.md`), drawn here: never a copy of another app's.
+- Windows headers define `near`, `far` and `small`: don't use them as names.

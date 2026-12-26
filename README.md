@@ -53,3 +53,13 @@ The requests are described in [docs/PROTOCOL.md](docs/PROTOCOL.md). How changes 
 ## License
 
 GPL-2.0-or-later, as OBS Studio. See [LICENSE](LICENSE).
+
+## Optional face filters
+
+A second module, `streamerz-face`, puts looks on the streamer's own face: glasses, hats, animals, makeup, bends and
+effects. It is built, released and installed apart, and nothing of it is in the module above.
+
+- [docs/FACE.md](docs/FACE.md): how it works, what it costs, building and testing.
+- [docs/LOOKS.md](docs/LOOKS.md): how to draw a look.
+
+It is GPL-3.0-or-later, with Google's MediaPipe models (Apache-2.0) and ncnn (BSD-3-Clause).

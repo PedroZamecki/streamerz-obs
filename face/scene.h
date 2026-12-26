@@ -1,0 +1,888 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Draws the looks on the faces. Everything here runs on OBS's graphics thread.
+#pragma once
+#include "effect.h"
+#include "look.h"
+#include <map>
+#include <obs-module.h>
+
+namespace face
+{
+using Weak = std::shared_ptr<obs_weak_source_t>;
+
+// One look a person put on, with their changes. `key` tells it from the others.
+inline void sprite(gs_texture_t *texture, unsigned w, unsigned h)
+{
+    auto effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), texture);
+    while (gs_effect_loop(effect, "Draw"))
+        gs_draw_sprite(texture, 0, w, h);
+}
+// Draws on a texture of its own, empty at first.
+template <typename Draw> gs_texture_t *render(gs_texrender_t *&buffer, unsigned w, unsigned h, Draw &&draw)
+{
+    if (!buffer)
+        buffer = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+    if (!buffer)
+        return nullptr;
+    gs_texrender_reset(buffer);
+    if (!gs_texrender_begin_with_color_space(buffer, w, h, GS_CS_SRGB))
+        return nullptr;
+    vec4 blank{};
+    gs_clear(GS_CLEAR_COLOR, &blank, 0, 0);
+    gs_ortho(0, float(w), 0, float(h), -100, 100);
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+    draw();
+    gs_blend_state_pop();
+    gs_texrender_end(buffer);
+    return gs_texrender_get_texture(buffer);
+}
+
+struct Layer {
+    std::string key;
+    std::shared_ptr<const Look> look;
+    Options options;
+    Weak picture;                      // an image source of OBS, laid on the anchor
+    std::shared_ptr<obs_source_t> own; // that source, when it was made for a file
+    std::string asked;                 // as it was asked for, to tell it back
+    uint64_t end = 0;    // when it goes by itself, or 0
+    uint64_t left = 0;   // since when it is on its way out, or 0
+};
+
+struct Buffer {
+    gs_vertbuffer_t *vertices = nullptr;
+    gs_indexbuffer_t *indices = nullptr;
+    void clear()
+    {
+        gs_vertexbuffer_destroy(vertices);
+        gs_indexbuffer_destroy(indices);
+        vertices = nullptr;
+        indices = nullptr;
+    }
+    // Points, a colour and four numbers each; normals too for solid shapes.
+    bool create(size_t count, const uint32_t *index, size_t indexCount, bool normals, bool dynamic, const Vertex *from = nullptr)
+    {
+        auto data = gs_vbdata_create();
+        data->num = count;
+        data->points = static_cast<vec3 *>(bzalloc(count * sizeof(vec3)));
+        data->colors = static_cast<uint32_t *>(bzalloc(count * sizeof(uint32_t)));
+        if (normals)
+            data->normals = static_cast<vec3 *>(bzalloc(count * sizeof(vec3)));
+        data->num_tex = 1;
+        data->tvarray = static_cast<gs_tvertarray *>(bzalloc(sizeof(gs_tvertarray)));
+        data->tvarray[0].width = 4;
+        data->tvarray[0].array = bzalloc(count * sizeof(vec4));
+        if (from)
+            for (size_t i = 0; i < count; ++i) {
+                auto &v = from[i];
+                vec3_set(data->points + i, v.at.x, v.at.y, v.at.z);
+                vec3_set(data->normals + i, v.normal.x, v.normal.y, v.normal.z);
+                data->colors[i] = v.color;
+                vec4_set(static_cast<vec4 *>(data->tvarray[0].array) + i, v.shine, v.metal, v.glow, v.sway);
+            }
+        vertices = gs_vertexbuffer_create(data, dynamic ? GS_DYNAMIC : 0);
+        if (vertices && index) {
+            auto copy = static_cast<uint32_t *>(bmalloc(indexCount * sizeof(uint32_t)));
+            std::copy_n(index, indexCount, copy);
+            indices = gs_indexbuffer_create(GS_UNSIGNED_LONG, copy, indexCount, 0);
+        }
+        return vertices && (!index || indices);
+    }
+    void set(size_t i, Point p, uint32_t color, float a, float b, float c, float d) const
+    {
+        auto data = gs_vertexbuffer_get_data(vertices);
+        vec3_set(data->points + i, p.x, p.y, p.z);
+        data->colors[i] = color;
+        vec4_set(static_cast<vec4 *>(data->tvarray[0].array) + i, a, b, c, d);
+    }
+    void draw(size_t count = 0) const
+    {
+        gs_load_vertexbuffer(vertices);
+        gs_load_indexbuffer(indices);
+        gs_draw(GS_TRIS, 0, uint32_t(count));
+    }
+};
+
+// A value that eases towards 0 or 1.
+struct Fade {
+    float value = 0;
+    void step(bool on, float dt, float seconds) { value = std::clamp(value + (on ? dt : -dt) / seconds, 0.f, 1.f); }
+    float soft() const { return value * value * (3 - 2 * value); }
+    // Overshoots a little, as something that pops up.
+    float pop() const
+    {
+        float t = value - 1;
+        return 1 + t * t * (2.7f * t + 1.7f);
+    }
+};
+
+struct Particle {
+    Point at, speed;
+    float age = 0, life = 1, size = 1, angle = 0, spin = 0;
+    uint32_t color = 0;
+    Kind kind = Heart;
+};
+
+// One face on the screen, as drawn: it fades in and out by itself, and things on it sway behind its movement.
+struct Shown {
+    Pose pose;
+    std::array<Point, points> on{};
+    unsigned serial = 0, active = 0;
+    Fade here;
+    Point last, swing, speed;
+    float width = 1;
+};
+
+class Scene
+{
+    static constexpr unsigned grid = 40, sparks = 220, strip = 30;
+    // One for all, made at the first use and kept until OBS closes: each time OBS makes shaders again, some memory
+    // never comes back (3.7 MB for these, with OBS 33 and Mesa 26).
+    static inline gs_effect_t *effect = nullptr;
+    bool made_ = false;
+    Buffer mesh, hidden, square, bent, spark, ribbon, billboard;
+    gs_texrender_t *solids = nullptr;
+    unsigned solidW = 0, solidH = 0;
+    gs_texture_t *nothing = nullptr;
+    struct Made {
+        std::shared_ptr<const Look> look;
+        Buffer solid, clear;
+        std::array<gs_texture_t *, 3> paint{};
+        std::array<Fade, limit> when;
+        std::array<std::vector<Fade>, limit> bends, magic;
+        std::array<std::vector<float>, limit> due;
+        gs_texrender_t *picture = nullptr;
+        bool used = false;
+        void clearAll()
+        {
+            solid.clear();
+            clear.clear();
+            for (auto &t : paint)
+                gs_texture_destroy(t);
+            gs_texrender_destroy(picture);
+        }
+    };
+    std::map<std::string, Made> made;
+    std::vector<Particle> particles;
+    std::array<float, points> facing{};
+    unsigned random = 1;
+    float w = 0, h = 0, time = 0, dt = 0;
+
+    float chance()
+    {
+        random = random * 1664525u + 1013904223u;
+        return float(random >> 8) / 16777216;
+    }
+    // libobs forgets every value at the end of a technique, so they are kept here and given to each.
+    struct Value {
+        std::array<float, 4> number{};
+        unsigned count = 0;
+        gs_texture_t *texture = nullptr;
+    };
+    std::map<std::string, std::pair<gs_eparam_t *, Value>> values;
+    void keep(const char *name, Value v)
+    {
+        auto &to = values[name];
+        if (!to.first)
+            to.first = gs_effect_get_param_by_name(effect, name);
+        to.second = v;
+    }
+    void set(const char *name, float v) { keep(name, {{v}, 1}); }
+    void set(const char *name, float x, float y, float z, float w4) { keep(name, {{x, y, z, w4}, 4}); }
+    void sized(float x, float y) { keep("size", {{x, y}, 2}); }
+    void set(const char *name, gs_texture_t *t) { keep(name, {{}, 0, t}); }
+    template <typename Draw> void with(const char *technique, Draw &&draw)
+    {
+        for (auto &[_, v] : values) {
+            auto &[to, value] = v;
+            auto &n = value.number;
+            if (value.count)
+                gs_effect_set_val(to, n.data(), value.count * sizeof(float));
+            else
+                gs_effect_set_texture(to, value.texture ? value.texture : nothing);
+        }
+        while (gs_effect_loop(effect, technique))
+            draw();
+    }
+
+    // The canonical face and a skull behind it: what is drawn only to hide things that go behind the head.
+    bool prepare()
+    {
+        if (made_)
+            return true;
+        char *error = nullptr;
+        if (!effect)
+            effect = gs_effect_create(drawing, "streamerz-face.effect", &error);
+        if (!effect) {
+            blog(LOG_ERROR, "Streamerz face filters can't draw here: %s", error ? error : "no reason given");
+            bfree(error);
+            return false;
+        }
+        std::vector<uint32_t> index(mesh_indices, mesh_indices + mesh_triangles * 3);
+        bool ok = mesh.create(mesh_points, index.data(), index.size(), false, true);
+        Mesh skull;
+        ball(skull, {7.3f, 9.4f, 8.2f}, 28);
+        for (auto &v : skull.vertices)
+            v.at = v.at + Point{0, 1.7f, -4.4f};
+        // The points of the face come first and are moved to fit this one.
+        std::vector<Vertex> all(mesh_points);
+        for (auto &i : skull.indices)
+            index.push_back(i + mesh_points);
+        all.insert(all.end(), skull.vertices.begin(), skull.vertices.end());
+        ok = ok && hidden.create(all.size(), index.data(), index.size(), true, true, all.data());
+        std::vector<uint32_t> cells;
+        for (uint32_t y = 0; y < grid; ++y)
+            for (uint32_t x = 0; x < grid; ++x) {
+                uint32_t a = y * (grid + 1) + x;
+                for (auto k : {a, a + 1, a + grid + 1, a + 1, a + grid + 2, a + grid + 1})
+                    cells.push_back(k);
+            }
+        ok = ok && bent.create((grid + 1) * (grid + 1), cells.data(), cells.size(), false, true);
+        cells.clear();
+        for (uint32_t i = 0; i < sparks; ++i)
+            for (uint32_t k : {0, 1, 2, 1, 3, 2})
+                cells.push_back(i * 4 + k);
+        ok = ok && spark.create(sparks * 4, cells.data(), cells.size(), false, true) &&
+             square.create(4 * (limit + 1), cells.data(), 6 * (limit + 1), false, true) &&
+             billboard.create(4, cells.data(), 6, true, true, std::vector<Vertex>(4).data());
+        cells.clear();
+        for (uint32_t i = 0; i < strip; ++i)
+            for (uint32_t k : {0, 1, 2, 1, 3, 2})
+                cells.push_back(i * 2 + k);
+        ok = ok && ribbon.create((strip + 1) * 2, cells.data(), cells.size(), false, true);
+        const uint8_t clear[4]{};
+        auto from = clear;
+        nothing = gs_texture_create(1, 1, GS_RGBA, 1, &from, 0);
+        return made_ = ok && nothing;
+    }
+
+    // From a place in the drawn picture to the place in the camera's that is shown there.
+    struct Bending {
+        struct One {
+            Point at;
+            float a, b, c, d, rx, ry, shrink, mx, my;
+        };
+        std::vector<One> all;
+        Point from(Point p) const
+        {
+            for (auto it = all.rbegin(); it != all.rend(); ++it) {
+                auto &o = *it;
+                float x = p.x - o.at.x, y = p.y - o.at.y, det = o.a * o.d - o.b * o.c;
+                float u = (o.d * x - o.b * y) / det, v = (o.a * y - o.c * x) / det;
+                float r = u * u / (o.rx * o.rx) + v * v / (o.ry * o.ry);
+                if (r >= 1)
+                    continue;
+                float f = (1 - r) * (1 - r);
+                u = u * (1 - f * o.shrink) - f * o.mx;
+                v = v * (1 - f * o.shrink) - f * o.my;
+                p = {o.at.x + o.a * u + o.b * v, o.at.y + o.c * u + o.d * v, p.z};
+            }
+            return p;
+        }
+        Point to(Point p) const
+        {
+            auto q = p;
+            for (int i = 0; i < 6 && !all.empty(); ++i) {
+                auto f = from(q);
+                q.x += p.x - f.x;
+                q.y += p.y - f.y;
+            }
+            return q;
+        }
+    };
+
+    Point live(const Shown &f, const Anchor &a) const
+    {
+        return a.mean([&](unsigned i) { return f.on[i]; });
+    }
+
+    Bending bending(const Shown &f, unsigned face, const std::vector<Layer> &layers)
+    {
+        Bending out;
+        // From the side there is nothing left to press flat.
+        float front = std::clamp(((f.pose.turn * Point{0, 0, 1}).z - .25f) / .35f, 0.f, 1.f);
+        for (auto &l : layers) {
+            auto it = made.find(l.key);
+            if (it == made.end())
+                continue;
+            auto &m = it->second;
+            for (size_t i = 0; i < m.look->bends.size(); ++i) {
+                auto &b = m.look->bends[i];
+                float k = l.options.opacity * f.here.soft() * m.when[face].soft() * front * m.bends[face][i].soft();
+                if (k <= 0)
+                    continue;
+                auto at = f.pose.at(live(f, b.at));
+                auto x = f.pose.turn * Point{1, 0, 0} * f.pose.scale, y = f.pose.turn * Point{0, 1, 0} * f.pose.scale;
+                float size = 1 + (b.size - 1) * k;
+                out.all.push_back({at, x.x, y.x, -x.y, -y.y, b.rx * l.options.size, b.ry * l.options.size, 1 - 1 / size, b.mx * k, b.my * k});
+            }
+        }
+        return out;
+    }
+
+    void head(const Shown &f, const Layer *l, const Look *look, float size)
+    {
+        auto &p = f.pose;
+        Point x = p.turn.back() * Point{1, 0, 0} * p.scale, y = p.turn.back() * Point{0, 1, 0} * p.scale,
+              z = p.turn.back() * Point{0, 0, 1} * p.scale;
+        set("turn0", x.x, x.y, x.z, p.origin.x);
+        set("turn1", y.x, y.y, y.z, p.origin.y);
+        // OBS looks along the other way in OpenGL than in Direct3D.
+        set("turn2", z.x, z.y, z.z, gs_get_device_type() == GS_DEVICE_OPENGL ? 1.f : -1.f);
+        Point still, at;
+        float angle = 0;
+        if (look) {
+            still = look->on.still();
+            at = live(f, look->on);
+        }
+        if (l) {
+            at = at + Point{l->options.x, l->options.y, 0} * 8.9f;
+            angle = -l->options.angle * .017453293f;
+            size *= l->options.size;
+        }
+        if (look && look->fit)
+            size *= f.width;
+        set("anchor", still.x, still.y, still.z, size);
+        set("place", at.x, at.y, at.z, angle);
+        auto s = p.turn.back() * f.swing;
+        set("swing", s.x, s.y, s.z, p.scale);
+    }
+
+    void paints(const Shown &f, unsigned face, const Bending &bends, gs_texture_t *image, const std::vector<Layer> &layers)
+    {
+        bool any = false;
+        for (auto &l : layers)
+            if (auto it = made.find(l.key); it != made.end())
+                for (auto t : it->second.paint)
+                    any |= t != nullptr;
+        if (!any)
+            return;
+        for (unsigned i = 0; i < mesh_points; ++i) {
+            auto at = f.pose.at(f.on[i]), seen = bends.to(at), place = Canvas::place(flat(canonical(i)));
+            auto k = std::clamp(facing[i], 0.f, 1.f);
+            mesh.set(i, {seen.x, seen.y, 0}, 0xffffffu | uint32_t(k * 255) << 24, place.x, place.y, at.x / w, at.y / h);
+        }
+        gs_vertexbuffer_flush(mesh.vertices);
+        set("image", image);
+        for (int kind : {2, 0, 1})
+            for (auto &l : layers) {
+                auto it = made.find(l.key);
+                if (it == made.end() || !it->second.paint[size_t(kind)])
+                    continue;
+                float k = l.options.opacity * f.here.soft() * it->second.when[face].soft();
+                if (k <= 0)
+                    continue;
+                set("strength", k);
+                set(kind == 1 ? "cover" : "tint", it->second.paint[size_t(kind)]);
+                float reach = f.pose.scale * .30f;
+                set("texel", reach / w, 0, 0, reach / h);
+                if (kind == 0)
+                    gs_blend_function_separate(GS_BLEND_DSTCOLOR, GS_BLEND_ZERO, GS_BLEND_ZERO, GS_BLEND_ONE);
+                with(kind == 2 ? "Soften" : kind == 0 ? "Tint" : "Cover", [&] { mesh.draw(); });
+                gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+            }
+    }
+
+    // Solid shapes are drawn aside, larger than they are shown for smooth edges, with a depth of their own.
+    bool solid(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers, float &x0, float &y0, float &x1, float &y1, unsigned &tw, unsigned &th)
+    {
+        x0 = y0 = 1e9f;
+        x1 = y1 = -1e9f;
+        for (unsigned i = 0; i < limit; ++i)
+            for (auto &l : layers) {
+                auto it = made.find(l.key);
+                auto &f = faces[i];
+                if (it == made.end() || f.here.value <= 0 || it->second.when[i].value <= 0)
+                    continue;
+                float reach = l.picture ? 9 : it->second.look->reach;
+                if (reach <= 0)
+                    continue;
+                auto at = f.pose.at(live(f, it->second.look->on) + Point{l.options.x, l.options.y, 0} * 8.9f);
+                reach = (reach * l.options.size * 1.25f + 1.f) * f.pose.scale;
+                x0 = std::min(x0, at.x - reach);
+                x1 = std::max(x1, at.x + reach);
+                y0 = std::min(y0, at.y - reach);
+                y1 = std::max(y1, at.y + reach);
+            }
+        x0 = std::max(0.f, std::floor(x0));
+        y0 = std::max(0.f, std::floor(y0));
+        x1 = std::min(w, std::ceil(x1));
+        y1 = std::min(h, std::ceil(y1));
+        if (x1 <= x0 || y1 <= y0)
+            return false;
+        float more = std::min(2.f, std::sqrt(1.6e6f / ((x1 - x0) * (y1 - y0))));
+        auto room = [](float v) { return (unsigned(v) + 255) / 256 * 256; };
+        unsigned needW = room((x1 - x0) * more), needH = room((y1 - y0) * more);
+        if (needW > solidW || needH > solidH || needW * needH * 3 < solidW * solidH) {
+            solidW = needW;
+            solidH = needH;
+        }
+        // The spare room shows more of the picture around, so that nothing has to be cut to a part of it.
+        x1 = x0 + float(solidW) / more;
+        y1 = y0 + float(solidH) / more;
+        tw = solidW;
+        th = solidH;
+        if (!solids)
+            solids = gs_texrender_create(GS_RGBA, GS_Z24_S8);
+        gs_texrender_reset(solids);
+        if (!solids || !gs_texrender_begin_with_color_space(solids, tw, th, GS_CS_SRGB))
+            return false;
+        vec4 blank{};
+        gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &blank, 1, 0);
+        gs_ortho(x0, x1, y0, y1, -100, 100);
+        gs_blend_state_push();
+        gs_enable_blending(true);
+        gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        gs_enable_depth_test(true);
+        gs_depth_function(GS_LEQUAL);
+        for (unsigned i = 0; i < limit; ++i) {
+            auto &f = faces[i];
+            if (f.here.value <= 0)
+                continue;
+            for (unsigned k = 0; k < mesh_points; ++k) {
+                // A little inside, so that what lies on the skin shows.
+                auto p = f.on[k];
+                p.z -= .35f;
+                hidden.set(k, p, 0, 0, 0, 0, 0);
+            }
+            gs_vertexbuffer_flush(hidden.vertices);
+            head(f, nullptr, nullptr, 1);
+            set("strength", 0.f);
+            gs_enable_color(false, false, false, false);
+            with("Solid", [&] { hidden.draw(); });
+            gs_enable_color(true, true, true, true);
+            for (bool clear : {false, true})
+                for (auto &l : layers) {
+                    auto it = made.find(l.key);
+                    if (it == made.end())
+                        continue;
+                    auto &m = it->second;
+                    auto &buffer = clear ? m.clear : m.solid;
+                    float k = l.options.opacity * f.here.soft() * std::min(1.f, m.when[i].value * 3);
+                    if (k <= 0)
+                        continue;
+                    head(f, &l, m.look.get(), .55f + .45f * m.when[i].pop() * f.here.pop());
+                    set("strength", k);
+                    if (buffer.vertices)
+                        with("Solid", [&] { buffer.draw(); });
+                    if (clear && m.picture)
+                        photo(m, l);
+                }
+        }
+        gs_enable_depth_test(false);
+        gs_blend_state_pop();
+        gs_texrender_end(solids);
+        return true;
+    }
+
+    void photo(Made &m, const Layer &l)
+    {
+        auto texture = gs_texrender_get_texture(m.picture);
+        if (!texture)
+            return;
+        float a = float(gs_texture_get_width(texture)), b = float(gs_texture_get_height(texture)), most = std::max(a, b);
+        auto still = m.look->on.still();
+        for (unsigned i = 0; i < 4; ++i) {
+            float x = float(i & 1), y = float(i >> 1);
+            billboard.set(i, still + Point{(x - .5f) * 8.9f * a / most, (.5f - y) * 8.9f * b / most, 1.2f}, 0xffffffff, x, y, 0, 0);
+        }
+        gs_vertexbuffer_flush(billboard.vertices);
+        set("tint", texture);
+        auto c = l.options.dye < 0 ? 0xffffffu : unsigned(l.options.dye);
+        set("dye", float(c & 255) / 255, float(c >> 8 & 255) / 255, float(c >> 16 & 255) / 255, 1);
+        with("Picture", [&] { billboard.draw(); });
+    }
+
+    bool load(Made &m, const Weak &weak)
+    {
+        auto source = obs_weak_source_get_source(weak.get());
+        if (!source)
+            return false;
+        unsigned sw = obs_source_get_width(source), sh = obs_source_get_height(source);
+        bool ok = false;
+        if (sw && sh) {
+            if (!m.picture)
+                m.picture = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+            float shrink = std::min(1.f, 1024.f / float(std::max(sw, sh)));
+            gs_texrender_reset(m.picture);
+            if (gs_texrender_begin_with_color_space(m.picture, std::max(1u, unsigned(float(sw) * shrink)), std::max(1u, unsigned(float(sh) * shrink)), GS_CS_SRGB)) {
+                vec4 blank{};
+                gs_clear(GS_CLEAR_COLOR, &blank, 0, 0);
+                gs_ortho(0, float(sw), 0, float(sh), -100, 100);
+                gs_blend_state_push();
+                gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+                obs_source_video_render(source);
+                gs_blend_state_pop();
+                gs_texrender_end(m.picture);
+                ok = true;
+            }
+        }
+        obs_source_release(source);
+        return ok;
+    }
+
+    void release(Made &m, unsigned i, const Shown &f, const Layer &l)
+    {
+        for (size_t k = 0; k < m.look->magic.size(); ++k) {
+            auto &g = m.look->magic[k];
+            if (g.what >= Rainbow || m.magic[i][k].value <= 0 || !m.when[i].value || !f.serial)
+                continue;
+            for (m.due[i][k] += dt * g.rate; m.due[i][k] >= 1 && particles.size() < sparks; m.due[i][k] -= 1) {
+                auto from = g.mirror && chance() < .5f ? g.from.mirrored() : g.from;
+                bool other = live(f, from).x < 0;
+                Particle p;
+                float s = f.pose.scale * l.options.size, angle = 1.5707963f - (other ? -g.angle : g.angle) + (chance() - .5f) * g.spread * 2;
+                p.at = f.pose.at(live(f, from) + Point{l.options.x, l.options.y, 0} * 8.9f);
+                p.at.x += (chance() - .5f) * s * g.area;
+                p.at.y += (chance() - .5f) * s * g.area * .5f;
+                p.speed = Point{std::cos(angle), -std::sin(angle), 0} * (g.speed * s * (.7f + .6f * chance())) + f.speed * .25f;
+                p.speed.z = g.fall * s;
+                p.life = g.life * (.75f + .5f * chance());
+                p.size = g.size * s * (.6f + .7f * chance()) / 2;
+                p.angle = (chance() - .5f) * (g.what == Tear() || g.what == Kisses ? .4f : .9f);
+                p.spin = (chance() - .5f) * 2.4f;
+                p.color = g.colors[std::min(size_t(chance() * float(g.colors.size())), g.colors.size() - 1)];
+                p.kind = g.what;
+                particles.push_back(p);
+            }
+            m.due[i][k] = std::min(m.due[i][k], 1.f);
+        }
+    }
+    static constexpr Kind Tear() { return Drop; }
+
+    // Lets go of what flies, and moves it on.
+    void fly(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers)
+    {
+        for (unsigned i = 0; i < limit; ++i)
+            for (auto &l : layers)
+                if (auto it = made.find(l.key); it != made.end() && faces[i].here.value > 0)
+                    release(it->second, i, faces[i], l);
+        for (auto &p : particles) {
+            p.age += dt;
+            p.speed.y += p.speed.z * dt;
+            p.speed.x *= 1 - std::min(1.f, .5f * dt);
+            p.at.x += p.speed.x * dt;
+            p.at.y += p.speed.y * dt;
+            if (p.kind != Drop)
+                p.at.x += std::sin(p.age * 3 + p.angle * 9) * p.size * dt * .6f;
+            p.angle += p.kind == Drop ? 0 : p.spin * dt;
+        }
+        particles.erase(std::remove_if(particles.begin(), particles.end(), [](auto &p) { return p.age >= p.life; }), particles.end());
+    }
+
+    void effects(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers)
+    {
+        for (unsigned i = 0; i < limit; ++i)
+            for (auto &l : layers) {
+                auto it = made.find(l.key);
+                if (it == made.end() || faces[i].here.value <= 0)
+                    continue;
+                auto &m = it->second;
+                for (size_t k = 0; k < m.look->magic.size(); ++k)
+                    if (m.look->magic[k].what >= Rainbow)
+                        stream(faces[i], m.look->magic[k], m.magic[i][k].value * m.when[i].value, l);
+            }
+        fly(faces, layers);
+        size_t n = 0;
+        for (auto &p : particles) {
+            float t = p.age / p.life, in = std::min(1.f, p.age * 7), out = std::clamp((1 - t) * 4, 0.f, 1.f);
+            float size = p.size * (p.kind == Spark ? std::sin(t * 3.1416f) : in * (2 - in)), c = std::cos(p.angle) * size, s = std::sin(p.angle) * size;
+            auto color = p.color | uint32_t(out * 255) << 24;
+            for (unsigned k = 0; k < 4; ++k) {
+                float u = k & 1 ? 1.f : -1.f, v = k & 2 ? -1.f : 1.f;
+                spark.set(n * 4 + k, {p.at.x + c * u - s * -v, p.at.y + s * u - c * v, 0}, color, u, v, float(p.kind), p.age + p.spin);
+            }
+            ++n;
+        }
+        if (n) {
+            gs_vertexbuffer_flush(spark.vertices);
+            with("Shape", [&] { spark.draw(n * 6); });
+        }
+    }
+
+    // What pours out of the mouth, in a soft arc down and to where the head looks.
+    void stream(const Shown &f, const Magic &g, float shown, const Layer &l)
+    {
+        if (shown <= 0)
+            return;
+        const bool fire = g.what == Fire;
+        auto top = f.pose.at(f.on[13]), low = f.pose.at(f.on[14]), left = f.pose.at(f.on[78]), right = f.pose.at(f.on[308]);
+        auto to = f.pose.turn * Point{0, 0, 1};
+        float s = f.pose.scale, open = std::hypot(low.x - top.x, low.y - top.y);
+        Point side = right - left;
+        side = side * (1 / std::max(std::hypot(side.x, side.y), 1e-3f));
+        // As wide as the opening is seen, from the side too.
+        float from = 1e9f, until = -1e9f;
+        for (unsigned i : {13u, 14u, 78u, 81u, 87u, 178u, 308u, 311u, 317u, 402u}) {
+            auto p = f.pose.at(f.on[i]) - top;
+            float x = p.x * side.x + p.y * side.y;
+            from = std::min(from, x);
+            until = std::max(until, x);
+        }
+        float wide = std::max(until - from, s * 1.6f) * .94f;
+        Point down{-side.y, side.x, 0}, start = top + side * ((from + until) / 2);
+        float long_ = (fire ? 19 : 26) * l.options.size * s;
+        auto at = [&](float t) {
+            // Over the lower lip first, then out along the head and down by its own weight.
+            Point p = start + down * (open * std::min(1.f, t * 9));
+            t = std::max(0.f, t - .1f) / .9f;
+            float out = fire ? 1.1f : .75f;
+            p.x += to.x * long_ * t * out;
+            p.y += -to.y * long_ * t * out + long_ * (fire ? .80f * t : .28f * t + .72f * t * t);
+            return p;
+        };
+        for (unsigned i = 0; i <= strip; ++i) {
+            float t = float(i) / strip;
+            auto p = at(t), d = at(t + .02f) - at(std::max(0.f, t - .02f));
+            float n = std::max(std::hypot(d.x, d.y), 1e-3f), bend = std::min(1.f, t * 5);
+            Point across{d.y / n, -d.x / n, 0};
+            across = across * bend + side * (1 - bend);
+            float half = wide / 2 * l.options.size * (fire ? 1.05f + 2.9f * t : 1 + 1.15f * t);
+            if (!fire)
+                half *= 1 + .04f * std::sin(t * 9 - time * 6);
+            for (unsigned k = 0; k < 2; ++k) {
+                auto q = p + across * (k ? half : -half);
+                ribbon.set(i * 2 + k, {q.x, q.y, 0}, 0xffffffff, float(k), t, 0, fire ? .35f + .65f * shown : shown * 1.12f);
+            }
+        }
+        gs_vertexbuffer_flush(ribbon.vertices);
+        set("time", time);
+        set("strength", l.options.opacity * f.here.soft() * std::min(1.f, shown * 4));
+        with(fire ? "Fire" : "Rainbow", [&] { ribbon.draw(); });
+    }
+
+  public:
+    // When OBS closes.
+    static void forget()
+    {
+        gs_effect_destroy(effect);
+        effect = nullptr;
+    }
+    void clear()
+    {
+        for (auto &[_, m] : made)
+            m.clearAll();
+        made.clear();
+        for (auto b : {&mesh, &hidden, &square, &bent, &spark, &ribbon, &billboard})
+            b->clear();
+        gs_texrender_destroy(solids);
+        gs_texture_destroy(nothing);
+        solids = nullptr;
+        nothing = nullptr;
+        made_ = false;
+        solidW = solidH = 0;
+        values.clear();
+        particles.clear();
+    }
+
+    // Copies turned squares of the picture next to each other, for the tracker.
+    bool cut(gs_texture_t *image, unsigned iw, unsigned ih, const Crop &wide, const std::array<Crop, limit> &crops, unsigned faces)
+    {
+        if (!prepare())
+            return false;
+        set("image", image);
+        sized(1, 1);
+        for (unsigned i = 0; i <= faces; ++i) {
+            auto &c = i ? crops[i - 1] : wide;
+            if (!(c.side > 0))
+                continue;
+            float size = i ? crop_size : wide_size, y = i ? float(wide_size + (i - 1) * crop_size) : 0;
+            for (unsigned k = 0; k < 4; ++k) {
+                float u = float(k & 1), v = float(k >> 1);
+                auto p = c.map(u - .5f, v - .5f);
+                square.set(i * 4 + k, {u * size, y + v * size, 0}, 0xffffffff, p.x / float(iw), p.y / float(ih), 0, 0);
+            }
+            auto right = c.map(1 / size, 0) - c.map(0, 0), down = c.map(0, 1 / size) - c.map(0, 0);
+            set("texel", right.x / float(iw), right.y / float(ih), down.x / float(iw), down.y / float(ih));
+            gs_vertexbuffer_flush(square.vertices);
+            with("Cut", [&] {
+                gs_load_vertexbuffer(square.vertices);
+                gs_load_indexbuffer(square.indices);
+                gs_draw(GS_TRIS, i * 6, 6);
+            });
+        }
+        return true;
+    }
+
+    // The tone of the whole picture, drawn where the caller set out to.
+    void toned(gs_texture_t *image, const Tone &t)
+    {
+        set("image", image);
+        set("tone", t.gray, t.warm, t.contrast, t.bright);
+        set("edge", t.edge);
+        auto tw = float(gs_texture_get_width(image)), th = float(gs_texture_get_height(image));
+        sized(tw, th);
+        for (unsigned k = 0; k < 4; ++k) {
+            float u = float(k & 1), v = float(k >> 1);
+            square.set(k, {u * tw, v * th, 0}, 0xffffffff, u, v, 0, 0);
+        }
+        gs_vertexbuffer_flush(square.vertices);
+        with("Tone", [&] { square.draw(6); });
+    }
+
+    bool ready() { return prepare(); }
+
+    // Keeps what is made in step with what was asked for.
+    void update(const std::vector<Layer> &layers, const std::array<Shown, limit> &faces, float seconds)
+    {
+        dt = seconds;
+        time = std::fmod(time + dt, 1000.f);
+        for (auto &[_, m] : made)
+            m.used = false;
+        for (auto &l : layers) {
+            auto &m = made[l.key];
+            m.used = true;
+            if (m.look != l.look) {
+                auto fades = m.when;
+                m.clearAll();
+                m = {};
+                m.used = true;
+                m.when = fades;
+                m.look = l.look;
+                auto &look = *l.look;
+                if (!look.solid.vertices.empty())
+                    m.solid.create(look.solid.vertices.size(), look.solid.indices.data(), look.solid.indices.size(), true, false, look.solid.vertices.data());
+                if (!look.clear.vertices.empty())
+                    m.clear.create(look.clear.vertices.size(), look.clear.indices.data(), look.clear.indices.size(), true, false, look.clear.vertices.data());
+                for (size_t i = 0; i < 3; ++i)
+                    if (!look.paint[i].rgba.empty()) {
+                        auto from = static_cast<const uint8_t *>(look.paint[i].rgba.data());
+                        m.paint[i] = gs_texture_create(uint32_t(look.paint[i].w), uint32_t(look.paint[i].h), GS_RGBA, 1, &from, 0);
+                    }
+                for (unsigned i = 0; i < limit; ++i) {
+                    m.bends[i].resize(look.bends.size());
+                    m.magic[i].resize(look.magic.size());
+                    m.due[i].assign(look.magic.size(), .9f);
+                }
+            }
+            if (l.picture && !load(m, l.picture)) {
+                gs_texrender_destroy(m.picture);
+                m.picture = nullptr;
+            }
+            auto on = [](int when, unsigned active) { return when < 0 || (active >> when & 1); };
+            for (unsigned i = 0; i < limit; ++i) {
+                m.when[i].step(faces[i].serial && !l.left && on(m.look->when, faces[i].active), dt, .22f);
+                for (size_t k = 0; k < m.bends[i].size(); ++k)
+                    m.bends[i][k].step(on(m.look->bends[k].when, faces[i].active), dt, .18f);
+                for (size_t k = 0; k < m.magic[i].size(); ++k)
+                    m.magic[i][k].step(on(m.look->magic[k].when, faces[i].active), dt, .30f);
+            }
+        }
+        for (auto it = made.begin(); it != made.end();) {
+            if (it->second.used) {
+                ++it;
+            } else {
+                it->second.clearAll();
+                it = made.erase(it);
+            }
+        }
+    }
+
+    // As if these had been on for a while.
+    void settle(const std::vector<Layer> &layers, const std::array<Shown, limit> &faces, float width, float height)
+    {
+        w = width;
+        h = height;
+        for (int i = 0; i < 45; ++i) {
+            update(layers, faces, 1.f / 30);
+            fly(faces, layers);
+        }
+    }
+
+    // Draws on the current target, over the camera's picture, which is already there.
+    void draw(gs_texture_t *image, float width, float height, const std::array<Shown, limit> &faces, const std::vector<Layer> &layers, float light)
+    {
+        w = width;
+        h = height;
+        set("light", light);
+        sized(w, h);
+        gs_blend_state_push();
+        gs_enable_blending(true);
+        gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        for (unsigned i = 0; i < limit; ++i) {
+            auto &f = faces[i];
+            if (f.here.value <= 0)
+                continue;
+            auto bends = bending(f, i, layers);
+            if (!bends.all.empty()) {
+                float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+                for (auto &b : bends.all) {
+                    float rx = std::abs(b.a) * b.rx + std::abs(b.b) * b.ry, ry = std::abs(b.c) * b.rx + std::abs(b.d) * b.ry;
+                    x0 = std::min(x0, b.at.x - rx);
+                    x1 = std::max(x1, b.at.x + rx);
+                    y0 = std::min(y0, b.at.y - ry);
+                    y1 = std::max(y1, b.at.y + ry);
+                }
+                x0 = std::max(x0, 0.f);
+                y0 = std::max(y0, 0.f);
+                x1 = std::min(x1, w);
+                y1 = std::min(y1, h);
+                if (x1 > x0 && y1 > y0) {
+                    for (unsigned y = 0; y <= grid; ++y)
+                        for (unsigned x = 0; x <= grid; ++x) {
+                            Point p{x0 + (x1 - x0) * float(x) / grid, y0 + (y1 - y0) * float(y) / grid, 0};
+                            auto from = bends.from(p);
+                            bent.set(size_t(y) * (grid + 1) + x, p, 0xffffffff, from.x / w, from.y / h, 0, 0);
+                        }
+                    gs_vertexbuffer_flush(bent.vertices);
+                    set("image", image);
+                    with("Plain", [&] { bent.draw(); });
+                }
+            }
+            for (unsigned k = 0; k < mesh_points; ++k)
+                facing[k] = std::clamp(((f.pose.turn * normals()[k]).z - .06f) / .24f, 0.f, 1.f) * rim()[k];
+            paints(f, i, bends, image, layers);
+        }
+        float x0, y0, x1, y1;
+        unsigned tw, th;
+        gs_matrix_push();
+        const bool drawn = solid(faces, layers, x0, y0, x1, y1, tw, th);
+        gs_matrix_pop();
+        if (drawn) {
+            auto texture = gs_texrender_get_texture(solids);
+            set("image", texture);
+            for (unsigned k = 0; k < 4; ++k) {
+                float u = float(k & 1), v = float(k >> 1);
+                square.set(k, {x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, 0}, 0xffffffff, u, v, 0, 0);
+            }
+            // Four points of the larger drawing to one of the picture.
+            gs_vertexbuffer_flush(square.vertices);
+            with("Plain", [&] { square.draw(6); });
+        }
+        effects(faces, layers);
+        gs_load_vertexbuffer(nullptr);
+        gs_load_indexbuffer(nullptr);
+        gs_blend_state_pop();
+    }
+
+    static const std::array<Point, mesh_points> &normals()
+    {
+        static const auto all = [] {
+            std::array<Point, mesh_points> out{};
+            for (unsigned t = 0; t < mesh_triangles; ++t) {
+                auto k = mesh_indices + t * 3;
+                auto n = (canonical(k[1]) - canonical(k[0])).cross(canonical(k[2]) - canonical(k[0]));
+                for (int j = 0; j < 3; ++j)
+                    out[k[j]] = out[k[j]] + n;
+            }
+            for (auto &n : out)
+                n = n * (1 / std::max(n.length(), 1e-6f));
+            return out;
+        }();
+        return all;
+    }
+    // Paint ends softly at the outline of the face.
+    static const std::array<float, mesh_points> &rim()
+    {
+        static const auto all = [] {
+            std::array<float, mesh_points> out{};
+            out.fill(1);
+            for (unsigned i : {356u, 389u, 251u, 284u, 332u, 297u, 338u, 10u, 109u, 67u, 103u, 54u, 21u, 162u, 127u, 234u, 93u, 132u, 58u, 172u, 136u, 150u, 149u, 176u, 148u, 152u, 377u, 400u, 378u, 379u, 365u, 397u, 288u, 361u, 323u, 454u})
+                out[i] = 0;
+            return out;
+        }();
+        return all;
+    }
+};
+} // namespace face

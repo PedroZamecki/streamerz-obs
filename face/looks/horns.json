@@ -1,0 +1,13 @@
+{
+  "id": "horns", "group": "animals", "on": "forehead", "fit": true,
+  "parts": [
+    {"shape": "tube", "round": 8, "line": [[0, 0, 0], [1, 1.6, 0.6], [1.5, 3.4, 0.9], [1, 5, 0.9], [-0.1, 6.2, 0.7]], "radius": [1.25, 1.05, 0.75, 0.42, 0.03], "at": [4, 9.2, 0.8], "mirror": true, "color": "#7a0f1c", "to": "#ff3b43", "shine": 0.9, "dye": true},
+    {"shape": "ball", "size": [1.6, 0.5, 1.4], "at": [4.05, 9.1, 0.8], "turn": [0, 0, -18], "mirror": true, "color": "#4a0a12", "fuzz": 0.4}
+  ],
+  "paint": [
+    {"line": [[1.2, 2.4], [3, 3.9], [5.2, 3.8], [6.9, 4.4], [5.4, 2.4], [4.4, 1.5], [2.4, 1.6]], "mirror": true, "color": "#b0142a", "strength": 0.75, "soft": 0.9},
+    {"mode": "cover", "on": "upper lash", "width": 0.3, "mirror": true, "color": "#18090c", "soft": 0.1},
+    {"mode": "cover", "line": [[4.7, 2.7], [5.6, 3.3], [6.6, 4.2]], "closed": false, "width": 0.34, "taper": true, "mirror": true, "color": "#18090c", "soft": 0.1},
+    {"on": "lips", "color": "#8c0f22", "strength": 0.85, "soft": 0.18}
+  ]
+}

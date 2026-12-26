@@ -168,3 +168,60 @@ and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom
   `(R - B) / 2` and `(2G - R - B) / 4`, times 1 to 32, around 16/31 and 32/63. Blue is that number less one, of 31.
   The colours are sRGB, already multiplied by how much the pixel covers.
 - The second plane has 8 bytes for a block, as the alpha of DXT5: how much the pixel covers.
+
+## Face filters (separate module)
+
+Vendor `streamerz-face`, request `filter`. How it works is in [FACE.md](FACE.md). It opens no camera itself: it works on
+a DirectShow, V4L2 or PipeWire camera that is already in OBS. What is on is kept in memory only, never in the scene
+collection.
+
+| op | fields | does |
+| --- | --- | --- |
+| looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
+| status | source | what is on |
+| set | source, layers, faces, events | puts these on in place of all others |
+| add | source, layers | puts these on too. One with the same key takes its place |
+| remove | source, key | takes one off |
+| off | source | takes all off and the filter away |
+| preview | layers, turn, tilt, doing | a picture of these on a drawn head, never of the camera |
+
+`source` is the name of the camera in OBS. A layer:
+
+| field | | without it |
+| --- | --- | --- |
+| look | an id of the gallery | one of look, art, file and picture is needed |
+| art | a look as text ([LOOKS.md](LOOKS.md)) | |
+| file | the full path of a picture on this computer, opened by OBS | |
+| picture | the name of an image source in OBS | |
+| on | for a file or a picture, the place on the face | nose |
+| key | to tell it from the others, up to 64 letters | the look's id |
+| size | percent, 10 to 300 | 100 |
+| x, y | to the right and up, in hundredths of the width between the eyes, -200 to 200 | 0 |
+| angle | degrees clockwise, -180 to 180 | 0 |
+| opacity | percent, 0 to 100 | 100 |
+| color | 0xRRGGBB, for the parts that take one | as drawn |
+| seconds | goes by itself, up to 3600, also with Streamerz closed | 0, stays |
+
+`faces` is how many to follow, 1 to 3. `events` adds up what to tell: 1 `mouth`, 2 `brows`, 4 `smile`, 8 `blink`,
+16 `wink_left`, 32 `wink_right`, 64 `kiss`, 128 `found`, 256 `lost`. `faces` and `events` stay as they are when left out.
+
+`preview` changes nothing and needs no camera. `turn` (-45 to 45) and `tilt` (-30 to 30) are degrees, `doing` names
+expressions with commas between them (the names of the events). The answer has `size` and `rgb`: a square picture of that
+many points a side, three bytes each, in Base64.
+
+The answer has `state`:
+
+| state | |
+| --- | --- |
+| ready | done |
+| retrying | the graphics card or the tracker failed. It tries again by itself, after 1 second to 1 minute |
+| invalid | nothing was changed. `why` says what is wrong |
+| no_input | no camera has this name |
+| conflict | the camera has a filter of someone else with our name |
+| failed | OBS could not add the filter |
+
+And, but for `looks` and `off`: `layers` (each as it was asked for, with its `key`, and `left` in seconds or 0), `faces` seen now, `rate` in looks a
+second and `workerUs`, the processor time of one look.
+
+An event is a vendor event with one field, `source`, sent when an expression starts, a first face is found or the last
+one is lost. No picture, point or score is ever in an answer or an event.

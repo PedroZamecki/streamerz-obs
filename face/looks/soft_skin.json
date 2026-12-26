@@ -1,0 +1,3 @@
+{"id": "soft_skin", "group": "makeup", "tone": {"bright": 0.06}, "paint": [
+  {"mode": "soften", "on": "face", "soft": 1.5, "strength": 1}
+]}

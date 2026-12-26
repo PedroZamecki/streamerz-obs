@@ -1,0 +1,9 @@
+{"id": "tears", "group": "magic", "magic": [
+  {"what": "tear", "from": 374, "rate": 7, "size": 1.2, "speed": 3, "spread": 20, "angle": 60, "life": 1.3, "fall": 42, "color": "#9fdcff"},
+  {"what": "tear", "from": 145, "rate": 7, "size": 1.2, "speed": 3, "spread": 20, "angle": -60, "life": 1.3, "fall": 42, "color": "#9fdcff"}
+], "bends": [
+  {"at": "eye", "reach": [3.4, 2.8], "size": 1.35, "mirror": true},
+  {"at": "corner", "reach": [2, 2], "move": [0, -0.7], "mirror": true}
+], "paint": [
+  {"line": [[1.4, 1.2], [3.2, 0.6], [5, 1], [5.2, 2], [3.2, 1.4], [1.6, 2]], "mirror": true, "color": "#ff7a7a", "strength": 0.5, "soft": 0.9}
+]}

@@ -1,0 +1,12 @@
+{
+  "id": "halo", "group": "magic", "on": "forehead", "fit": true,
+  "parts": [
+    {"shape": "tube", "closed": true, "line": [[0, 0, 5.6], [3.96, 0, 3.96], [5.6, 0, 0], [3.96, 0, -3.96], [0, 0, -5.6], [-3.96, 0, -3.96], [-5.6, 0, 0], [-3.96, 0, 3.96]], "radius": 0.42, "at": [0, 15.6, -3], "turn": [24, 0, 0], "color": "#ffd75e", "to": "#fff0ae", "glow": 0.92, "sway": 0.2, "dye": true}
+  ],
+  "paint": [
+    {"line": [[-6, 8.8], [6, 8.8], [5, 5.4], [0, 4.6], [-5, 5.4]], "color": "#fff0c0", "strength": 0.4, "soft": 3}
+  ],
+  "magic": [
+    {"what": "sparkle", "from": "forehead", "area": 16, "rate": 6, "size": 1.9, "speed": 8, "spread": 120, "life": 1.5, "fall": 2, "colors": ["#fff3c4", "#ffffff", "#ffe08a"]}
+  ]
+}

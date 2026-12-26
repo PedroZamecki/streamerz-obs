@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The face filter in an isolated libobs, on a drawn head. Parts, to run side by side:
+//   looks [1/3]   each look against its saved picture, and what it may not touch; or a part of them
+//   looks DIR     saves the pictures
+//   life          off, hidden, bad requests, failures, events, closing in the middle
+//   long [N]      N pictures, and the memory after them
+//   bench ...     what it costs here (docs/FACE.md)
+//   film OUT 1/3  raw 720p pictures of every look on a moving head
+#include "stage.h"
+#include "timing.h"
+#include <cmath>
+#include <set>
+#include <sstream>
+#ifndef _WIN32
+#include <dirent.h>
+#include <unistd.h>
+#endif
+
+using namespace stage;
+constexpr float still_cx = .5f, still_cy = .56f;
+static std::vector<std::string> events;
+static std::mutex event_lock;
+
+static void scripted()
+{
+    face::by_hand = true;
+    face::clock_ns = [] { return now.load(); };
+    face::factory = []() -> std::unique_ptr<face::Tracker> { return std::make_unique<Script>(); };
+    face::emit = [](const char *source, const char *what) {
+        std::lock_guard guard(event_lock);
+        events.push_back(std::string(source) + ":" + what);
+    };
+}
+static std::vector<uint32_t> pose(const fixture::Head &head)
+{
+    {
+        std::lock_guard guard(lock);
+        heads = {head};
+    }
+    auto pixels = head.pixels(w, h);
+    show(pixels);
+    return pixels;
+}
+static std::string put(const std::string &id, const char *more = "")
+{
+    return ask("{\"op\":\"set\",\"layers\":[{\"look\":\"" + id + "\"" + more + "}]}");
+}
+// The head doing what the look waits for.
+static fixture::Head acting(const std::string &text, bool turned)
+{
+    fixture::Head head;
+    head.cx = still_cx;
+    head.cy = still_cy;
+    if (turned) {
+        head.yaw = .55f;
+        head.pitch = .08f;
+        head.roll = .12f;
+    }
+    active = 0;
+    for (unsigned k = 0; k < face::Count; ++k)
+        if (text.find(std::string("\"when\":\"") + face::names[k] + "\"") != std::string::npos)
+            active = active | 1u << k;
+    head.open = active & 1u << face::Mouth ? 1.f : 0.f;
+    head.smile = active & 1u << face::Smile ? 1.f : 0.f;
+    head.kiss = active & 1u << face::Kiss ? 1.f : 0.f;
+    head.left = active & 1u << face::WinkLeft ? 1.f : 0.f;
+    return head;
+}
+
+constexpr unsigned cell = 80, across = 12;
+static std::vector<uint32_t> shrunk(const std::vector<uint32_t> &from)
+{
+    // The middle of the picture, 640 x 640 at 720p.
+    std::vector<uint32_t> out(cell * cell);
+    for (unsigned y = 0; y < cell; ++y)
+        for (unsigned x = 0; x < cell; ++x) {
+            unsigned sum[3]{};
+            for (unsigned j = 0; j < 8; ++j)
+                for (unsigned i = 0; i < 8; ++i)
+                    for (unsigned k = 0; k < 3; ++k)
+                        sum[k] += from[size_t(40 + y * 8 + j) * w + 320 + x * 8 + i] >> (8 * k) & 255;
+            out[y * cell + x] = 0xff000000u | sum[0] / 64 | sum[1] / 64 << 8 | sum[2] / 64 << 16;
+        }
+    return out;
+}
+
+// `share` as 1/3: the first of three parts.
+static void test_looks(const char *share)
+{
+    unsigned part = 1, parts = 1;
+    const char *folder = share && sscanf(share, "%u/%u", &part, &parts) != 2 ? share : nullptr;
+    scripted();
+    open();
+    obs_source_inc_showing(camera);
+    auto &all = face::gallery();
+    const unsigned rows = (unsigned(all.size()) * 2 + across - 1) / across;
+    std::vector<uint32_t> sheet(size_t(across) * cell * rows * cell, 0xff000000u);
+    uint8_t *saved = nullptr;
+    enum gs_color_format format = GS_UNKNOWN;
+    uint32_t sw = 0, sh = 0;
+    if (!folder) {
+        saved = gs_create_texture_file_data("tests/looks.png", &format, &sw, &sh);
+        check(saved && sw == across * cell && sh == rows * cell, "a saved picture of every look (tests/looks.png)");
+    }
+    bool good = true;
+    unsigned at = 0;
+    for (auto &[id, text] : all) {
+        if (at / 2 % parts != part - 1) {
+            at += 2;
+            continue;
+        }
+        for (bool turned : {false, true}) {
+            auto head = acting(text, turned);
+            auto raw = pose(head);
+            check(says(ask("{\"op\":\"off\"}"), "ready"), "take off");
+            check(frame() == raw, "the camera as it is, without a filter");
+            check(says(put(id), "\"ready\""), id.c_str());
+            run(45);
+            auto drawn = frame();
+            size_t changed = 0, away = 0;
+            auto json = face::Json::parse(text);
+            const bool shape = json["group"].text == "shape";
+            for (size_t i = 0; i < drawn.size(); ++i) {
+                if (drawn[i] == raw[i])
+                    continue;
+                ++changed;
+                float x = (float(i % w) - head.cx * float(w)) / head.scale, y = (float(i / w) - head.cy * float(h)) / head.scale;
+                away += x * x + y * y > 20 * 20;
+            }
+            if (changed < 300 || (shape && away)) {
+                printf("%s: %zu points changed, %zu of them far from the face\n", id.c_str(), changed, away);
+                good = false;
+            }
+            auto lesser = shrunk(drawn);
+            unsigned x0 = at % across * cell, y0 = at / across * cell;
+            double off = 0;
+            unsigned bad = 0;
+            for (unsigned y = 0; y < cell; ++y)
+                for (unsigned x = 0; x < cell; ++x) {
+                    size_t to = size_t(y0 + y) * across * cell + x0 + x;
+                    sheet[to] = lesser[y * cell + x];
+                    if (!saved)
+                        continue;
+                    int most = 0;
+                    for (unsigned k = 0; k < 3; ++k) {
+                        int a = lesser[y * cell + x] >> (8 * k) & 255, b = saved[to * 4 + (format == GS_RGBA ? k : 2 - k)];
+                        off += std::abs(a - b);
+                        most = std::max(most, std::abs(a - b));
+                    }
+                    bad += most > 40;
+                }
+            off /= cell * cell * 3;
+            if (saved && (off > 2 || bad > cell * cell / 100)) {
+                printf("%s%s: %.2f off the saved picture, %u points far off\n", id.c_str(), turned ? ", turned" : "", off, bad);
+                good = false;
+            }
+            if (folder) {
+                std::vector<uint32_t> cut;
+                for (unsigned y = 0; y < h; ++y)
+                    cut.insert(cut.end(), drawn.begin() + size_t(y) * w + 280, drawn.begin() + size_t(y) * w + 1000);
+                write(std::string(folder) + "/" + id + (turned ? "-turned.ppm" : ".ppm"), cut, 720, 720);
+            }
+            ++at;
+        }
+    }
+    bfree(saved);
+    if (folder)
+        write(std::string(folder) + "/looks.ppm", sheet, across * cell, rows * cell);
+    check(good, "every look as saved");
+    printf("%zu looks, in front and turned, part %u of %u\n", all.size(), part, parts);
+    obs_source_dec_showing(camera);
+    ask("{\"op\":\"off\"}");
+}
+
+static unsigned threads()
+{
+    unsigned n = 0;
+#ifndef _WIN32
+    auto dir = opendir("/proc/self/task");
+    while (readdir(dir))
+        ++n;
+    closedir(dir);
+#endif
+    return n;
+}
+static void settle()
+{
+    // OBS ticks without drawing, and ends what was taken off.
+    for (unsigned i = 0; i < 200 && alive; ++i) {
+        obs_enter_graphics();
+        if (auto f = camera ? filter() : nullptr)
+            f->tick();
+        obs_leave_graphics();
+        os_sleep_ms(10);
+        obs_wait_for_destroy_queue();
+    }
+}
+
+static void test_life()
+{
+    scripted();
+    auto before = threads();
+    open();
+    check(threads() == before && !alive, "loading starts nothing");
+    fixture::Head head;
+    head.cy = still_cy;
+    auto raw = pose(head);
+    check(frame() == raw && !obs_source_filter_count(camera), "nothing on the camera");
+
+    // What can't be done is refused whole, with a reason, and changes nothing.
+    for (auto bad : {R"({"op":"dance"})", R"({"op":"set","layers":[{"look":"no such"}]})", R"({"op":"set","layers":[{}]})",
+                     R"({"op":"set","layers":[{"look":"cat","art":"{}"}]})", R"({"op":"set","layers":[{"look":"cat","size":9000}]})",
+                     R"({"op":"set","layers":[{"look":"cat"},{"picture":"Camera"}]})", R"({"op":"set","faces":9,"layers":[]})",
+                     R"({"op":"set","layers":[{"art":"{"}]})", R"({"op":"set","layers":[{"art":"{\"parts\":[]}"}]})",
+                     R"({"op":"set","layers":[{"art":"{\"parts\":[{\"shape\":\"ball\",\"size\":[1e9,1,1]}]}"}]})",
+                     R"({"op":"set","layers":[{"art":"{\"parts\":[{\"shape\":\"cube\"}]}"}]})",
+                     R"({"op":"set","layers":[{"art":"{\"bends\":[{\"size\":0}]}"}]})",
+                     R"({"op":"set","layers":[{"art":"{\"bends\":[{\"reach\":[2,2],\"move\":[2,0]}]}"}]})",
+                     R"({"op":"set","layers":[{"art":"{\"paint\":[{\"line\":[[0,0]],\"color\":\"red\"}]}"}]})"}) {
+        auto answer = ask(bad);
+        if (!says(answer, "invalid") || !says(answer, "why") || obs_source_filter_count(camera)) {
+            printf("%s\n%s\n", bad, answer.c_str());
+            check(false, "a bad request is refused");
+        }
+    }
+    check(says(ask(R"({"op":"looks"})"), "shades") && !obs_source_filter_count(camera), "the list needs no filter");
+
+    // Looks on the drawn head: no filter, no thread, and the camera is never asked.
+    {
+        auto plain = ask(R"({"op":"preview"})"), cat = ask(R"({"op":"preview","layers":[{"look":"cat"}]})"),
+             turned = ask(R"({"op":"preview","turn":30,"tilt":-10,"layers":[{"look":"cat"}]})"),
+             kiss = ask(R"({"op":"preview","doing":"kiss","layers":[{"look":"kisses"}]})");
+        check(says(plain, "\"ready\"") && plain.size() > 360 * 360 * 4 && plain.size() < 360 * 360 * 4 + 200, "a picture");
+        check(plain != cat && cat != turned && kiss != ask(R"({"op":"preview","doing":"kiss"})"), "of the look, as asked");
+        check(cat == ask(R"({"op":"preview","layers":[{"look":"cat"}]})"), "the same each time");
+        for (auto bad : {R"({"op":"preview","doing":"sneeze"})", R"({"op":"preview","turn":90})", R"({"op":"preview","layers":[{"look":"nope"}]})"})
+            check(says(ask(bad), "invalid") && says(ask(bad), "why"), "a wrong preview is refused");
+        check(!alive && !obs_source_filter_count(camera), "a preview leaves nothing on");
+    }
+
+    {
+        auto cat = ask(R"({"op":"looks","look":"cat"})");
+        check(says(cat, "art") && says(cat, "\"cat\"") && !says(cat, "crown"), "one look, as it is written");
+    }
+
+    // Hidden, then shown.
+    check(says(put("cat"), "\"ready\""), "put on");
+    run(5, false);
+    check(frame() == raw && !alive, "hidden: no thread, nothing drawn");
+    obs_source_inc_showing(camera);
+    run(30);
+    check(alive == 1 && looks > 3 && frame() != raw, "shown: found and drawn");
+    auto status = ask(R"({"op":"status"})");
+    check(says(status, "\"faces\":1") && says(status, "\"key\":\"cat\""), "status");
+    for (auto word : {"points", "scores", "pixels", "rgba", "yaw"})
+        check(!says(status, word), "an answer says nothing of the face itself");
+    {
+        auto saved = obs_save_source(camera);
+        std::string text = obs_data_get_json(saved);
+        obs_data_release(saved);
+        check(!says(text, "cat") && !says(text, "layers"), "the scene collection learns nothing");
+    }
+
+    // Nobody there: the picture is the camera's again, to the last point, and slower looks.
+    nobody = true;
+    run(30);
+    check(frame() == raw, "nobody there");
+    auto from = looks.load();
+    run(60);
+    check(looks - from <= 24, "looks less often for nobody");
+    nobody = false;
+    run(30);
+    check(frame() != raw, "back again");
+
+    // Events: only those asked for, once each.
+    check(events.empty(), "no events unasked");
+    ask(R"({"op":"set","events":385,"layers":[]})"); // mouth, found, lost
+    run(15);
+    active = 1u << face::Mouth | 1u << face::Smile;
+    run(15);
+    active = 0;
+    run(15);
+    nobody = true;
+    run(30);
+    {
+        std::lock_guard guard(event_lock);
+        std::vector<std::string> want{"Camera:mouth", "Camera:lost"};
+        for (auto &e : events)
+            printf("  %s\n", e.c_str());
+        check(events == want, "events as they happen, and only those");
+    }
+    nobody = false;
+    ask(R"({"op":"set","events":0,"layers":[]})");
+    run(12, false);
+    settle();
+    check(!alive && frame() == raw, "nothing asked for: no thread");
+
+    // Layers: several, one off, one for a time.
+    check(says(ask(R"({"op":"set","layers":[{"look":"crown"},{"look":"glam","opacity":60}]})"), "glam"), "two looks");
+    check(says(ask(R"({"op":"add","layers":[{"look":"shades","seconds":2,"size":130,"color":16711680}]})"), "\"left\":2"), "one more, for a time");
+    run(30);
+    auto three = frame();
+    run(45);
+    status = ask(R"({"op":"status"})");
+    check(!says(status, "shades") && says(status, "crown") && frame() != three, "gone by itself");
+    check(!says(ask(R"({"op":"remove","key":"crown"})"), "crown"), "one off");
+    run(20);
+
+    // The camera changes size, and is shown twice in a picture.
+    w = 640;
+    h = 480;
+    pose(head);
+    run(20);
+    frame(false);
+    frame(false);
+    w = 1280;
+    h = 720;
+    pose(head);
+    run(30);
+    check(frame() != raw, "after another size");
+
+    // The graphics device goes away: what was asked of it is dropped, and the next look is asked anew.
+    obs_enter_graphics();
+    filter()->capture.lost();
+    obs_leave_graphics();
+    from = looks;
+    run(15);
+    check(looks > from, "after a lost device");
+
+    // A tracker that fails is tried again, with growing waits, and the camera stays on.
+    static std::atomic<unsigned> tries;
+    static std::atomic<bool> broken;
+    broken = true;
+    face::factory = []() -> std::unique_ptr<face::Tracker> {
+        ++tries;
+        if (broken)
+            throw std::runtime_error("no");
+        return std::make_unique<Script>();
+    };
+    ask(R"({"op":"off"})");
+    settle();
+    put("crown");
+    for (int i = 0; i < 30 * 15; ++i) {
+        now += 33333333;
+        frame(false);
+        os_sleep_ms(1);
+    }
+    printf("  %u tries in 15 seconds\n", tries.load());
+    check(tries >= 3 && tries <= 5 && frame() == raw, "waits grow");
+    check(says(ask(R"({"op":"status"})"), "retrying"), "says so");
+    broken = false;
+    run(30 * 20, false);
+    check(frame() != raw && says(ask(R"({"op":"status"})"), "\"ready\""), "and comes back by itself");
+
+    // An own picture. One that goes away leaves the rest alone.
+    obs_source_info image{};
+    image.id = "image_source";
+    image.type = OBS_SOURCE_TYPE_INPUT;
+    image.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
+    image.get_name = [](void *) { return "Image"; };
+    static std::atomic<int> opened{0};
+    image.create = [](obs_data_t *, obs_source_t *s) -> void * { return ++opened, s; };
+    image.destroy = [](void *) { --opened; };
+    image.get_width = image.get_height = [](void *) { return 64u; };
+    image.video_render = [](void *, gs_effect_t *) { face::sprite(picture, 64, 64); };
+    check(says(ask(R"({"op":"set","layers":[{"file":"/dev/null"}]})"), "can't be opened"), "a file that is no picture");
+    obs_register_source(&image);
+    auto own = obs_source_create(image.id, "Mine", nullptr, nullptr);
+    check(says(ask(R"({"op":"set","layers":[{"picture":"Mine","on":"forehead","size":80}]})"), "\"ready\""), "an own picture");
+    run(30);
+    check(frame() != raw, "is drawn");
+    obs_source_release(own);
+    obs_wait_for_destroy_queue();
+    run(10);
+    check(frame() == raw, "and goes with its source");
+
+    // And a file: OBS opens it, and closes it once it is off.
+    {
+        std::ofstream("face-own.png") << "x";
+        check(says(ask(R"({"op":"set","layers":[{"file":"face-own.png","on":"forehead"}]})"), "\"ready\""), "a picture file");
+        run(30);
+        check(frame() != raw, "is drawn too");
+        status = ask(R"({"op":"status"})");
+        check(says(status, "face-own.png") && says(status, "forehead"), "and told back as asked");
+        ask(R"({"op":"set","layers":[]})");
+        run(15);
+        settle();
+        check(!opened, "and closed");
+        remove("face-own.png");
+    }
+
+    // Two faces only when asked.
+    fixture::Head left = head, right = head;
+    left.cx = .27f;
+    right.cx = .73f;
+    left.scale = right.scale = 13;
+    auto two = left.pixels(w, h), other = right.pixels(w, h);
+    for (unsigned y = 0; y < h; ++y)
+        std::copy_n(other.begin() + size_t(y) * w + w / 2, w / 2, two.begin() + size_t(y) * w + w / 2);
+    show(two);
+    {
+        std::lock_guard guard(lock);
+        heads = {left, right};
+    }
+    auto half = [&](const std::vector<uint32_t> &p, unsigned x0) {
+        size_t n = 0;
+        for (size_t i = 0; i < p.size(); ++i)
+            n += (i % w >= w / 2) == (x0 > 0) && p[i] != two[i];
+        return n;
+    };
+    put("crown");
+    run(30);
+    auto one = frame();
+    check(half(one, 0) > 300 && !half(one, 1), "one face");
+    ask(R"({"op":"set","faces":2,"layers":[{"look":"crown"}]})");
+    run(30);
+    one = frame();
+    check(half(one, 0) > 300 && half(one, 1) > 300, "two faces");
+    pose(head);
+
+    // Its time ends while nobody draws it, the source is hidden, and OBS closes in the middle of a look.
+    ask(R"({"op":"set","faces":1,"layers":[{"look":"crown","seconds":1}]})");
+    run(5);
+    now += 2000000000;
+    settle();
+    check(!alive, "ends without being drawn");
+    put("crown");
+    run(10);
+    check(alive, "on again");
+    obs_source_dec_showing(camera);
+    settle();
+    check(!alive, "hidden: no thread left");
+    obs_source_inc_showing(camera);
+    run(5);
+    slow = 300;
+    run(6, false);
+    check(alive, "in the middle of a look");
+    auto start = os_gettime_ns();
+    obs_enter_graphics();
+    filter()->stop();
+    obs_leave_graphics();
+    double ms = double(os_gettime_ns() - start) * 1e-6;
+    printf("  stopped in %.2f ms with a look of 300 ms under way\n", ms);
+    check(ms < 60, "the graphics thread never waits for a look");
+    run(6, false);
+    obs_source_dec_showing(camera);
+}
+
+static double resident()
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS p{};
+    GetProcessMemoryInfo(GetCurrentProcess(), &p, sizeof(p));
+    return double(p.WorkingSetSize) / 1048576;
+#else
+    long pages = 0, resident = 0;
+    std::ifstream("/proc/self/statm") >> pages >> resident;
+    return double(resident) * double(sysconf(_SC_PAGESIZE)) / 1048576;
+#endif
+}
+
+static void test_long(unsigned pictures)
+{
+    scripted();
+    open();
+    obs_source_inc_showing(camera);
+    fixture::Head head;
+    head.open = 1;
+    pose(head);
+    active = 1;
+    const char *sets[] = {R"({"op":"set","layers":[{"look":"dragon"},{"look":"glam"},{"look":"noir"}]})",
+                          R"({"op":"set","layers":[{"look":"rainbow"},{"look":"crown"},{"look":"tiger"}]})",
+                          R"({"op":"set","layers":[{"look":"party"},{"look":"big_mouth"}]})"};
+    double after = 0;
+    for (unsigned i = 0; i < pictures; ++i) {
+        if (i % 150 == 0)
+            ask(sets[i / 150 % 3]);
+        if (i % 1000 == 700)
+            obs_source_dec_showing(camera);
+        if (i % 1000 == 720)
+            obs_source_inc_showing(camera);
+        now += 33333333;
+        // Reading waits for the card, as OBS's own rhythm does: else what is not drawn yet piles up in the driver.
+        frame(i % 8 == 0);
+        if (i == pictures / 4)
+            after = resident();
+    }
+    double end = resident();
+    printf("%u pictures, %.1f MiB after a quarter, %.1f MiB at the end\n", pictures, after, end);
+    check(end - after < 6, "memory doesn't grow");
+    obs_source_dec_showing(camera);
+}
+
+#include "bench.h"
+
+// One small picture of each look, for a gallery.
+static void draw_previews(const std::string &folder)
+{
+    open();
+    for (auto &[name, text] : face::gallery()) {
+        std::string doing;
+        for (auto word : face::names)
+            if (text.find("\"when\":\"" + std::string(word) + "\"") != std::string::npos)
+                doing = word;
+        auto in = obs_data_create_from_json(("{\"op\":\"preview\",\"doing\":\"" + doing + "\",\"turn\":-12,\"layers\":[{\"look\":\"" + name + "\"}]}").c_str()),
+             out = obs_data_create();
+        face::request(in, out, nullptr);
+        std::string rgb = obs_data_get_string(out, "rgb");
+        check(!rgb.empty(), "a preview");
+        std::ofstream(folder + "/" + name + ".rgb.b64") << rgb;
+        obs_data_release(in);
+        obs_data_release(out);
+    }
+    close();
+}
+
+int main(int argc, char **argv)
+{
+    std::string part = argc > 1 ? argv[1] : "";
+    if (part == "bench")
+        return bench(argc - 2, argv + 2);
+    Isolated obs(30);
+    if (part == "looks")
+        test_looks(argc > 2 ? argv[2] : nullptr);
+    else if (part == "life")
+        test_life();
+    else if (part == "long")
+        test_long(argc > 2 ? unsigned(atoi(argv[2])) : 1200);
+    else if (part == "previews" && argc > 2)
+        draw_previews(argv[2]);
+    else if (part == "film" && argc > 2) {
+        unsigned one = 1, of = 1;
+        check(argc < 4 || (sscanf(argv[3], "%u/%u", &one, &of) == 2 && one && one <= of), "film OUT 1/3");
+        film(argv[2], one, of);
+    }
+    else
+        return fprintf(stderr, "looks, life, long, bench or film\n"), 2;
+    close();
+    settle();
+    check(!alive, "everything ended");
+}

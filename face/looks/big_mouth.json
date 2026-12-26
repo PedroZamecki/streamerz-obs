@@ -1,0 +1,4 @@
+{"id": "big_mouth", "group": "shape", "bends": [
+  {"at": "mouth", "reach": [7.4, 6.4], "size": 2.1},
+  {"at": "eye", "reach": [3.4, 2.8], "size": 1.3, "mirror": true, "when": "mouth"}
+]}
