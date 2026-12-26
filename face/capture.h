@@ -5,6 +5,7 @@
 #include "worker.h"
 #ifdef _WIN32
 #include <d3d11.h>
+#include <dxgi1_2.h>
 #else
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -12,8 +13,8 @@
 
 namespace face
 {
-// Query completion without flushing or waiting. Only map an older frame once
-// the device has completed the copy. One outstanding copy bounds memory.
+// Only map after the device has completed the copy. The usual poll never
+// waits. For the current picture the fence and worker share one deadline.
 struct Fence {
 #ifdef _WIN32
     ID3D11Query *query = nullptr;
@@ -31,6 +32,22 @@ struct Fence {
         return true;
     }
     bool ready() const { return context->GetData(query, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK; }
+    void wait(uint64_t ns) const
+    {
+        if (ns < 1000000 || ready())
+            return;
+        auto device = static_cast<ID3D11Device *>(gs_get_device_obj());
+        IDXGIDevice2 *queue = nullptr;
+        if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&queue))))
+            return;
+        auto event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (event) {
+            if (SUCCEEDED(queue->EnqueueSetEvent(event)))
+                WaitForSingleObject(event, DWORD(ns / 1000000));
+            CloseHandle(event);
+        }
+        queue->Release();
+    }
     void clear()
     {
         if (query)
@@ -53,6 +70,7 @@ struct Fence {
         auto result = glClientWaitSync(sync, 0, 0);
         return result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED;
     }
+    void wait(uint64_t ns) const { glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, ns); }
     void clear()
     {
         if (sync)
@@ -94,10 +112,11 @@ struct Capture {
         *this = {};
     }
     // Asks the card for the places to look at. Its answer is read some picture later.
-    bool take(Scene &scene, gs_texture_t *image, unsigned w, unsigned h, uint64_t now, const Result &last, unsigned faces, bool expressions, unsigned hz)
+    bool take(Scene &scene, gs_texture_t *image, unsigned w, unsigned h, uint64_t now, const Result &last, unsigned faces, bool expressions, unsigned hz, uint64_t issued = 0, unsigned smoothing = 50)
     {
         about = {};
         about.time = now;
+        about.smoothing = smoothing;
         about.w = w;
         about.h = h;
         about.faces = faces;
@@ -151,7 +170,7 @@ struct Capture {
         counted = on_card;
         if (!fence.insert())
             return false;
-        staged = now;
+        staged = issued ? issued : now;
         // Nobody there: a slower look is enough.
         // A little early, so that a picture that comes a moment sooner isn't left out.
         next = now + 900000000 / (any ? hz : std::min(hz, 10u));
@@ -159,7 +178,7 @@ struct Capture {
     }
     bool poll(Worker &worker, uint64_t now)
     {
-        if (!staged || now == staged)
+        if (!staged)
             return true;
         if (!fence.ready())
             return now - staged < 500000000;

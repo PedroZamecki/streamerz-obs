@@ -52,7 +52,7 @@ class Worker
     Frame frame;
     Result latest;
     std::mutex lock;
-    std::condition_variable wake;
+    std::condition_variable wake, done;
     bool pending = false;
     std::atomic<bool> closing{false};
     std::thread thread;
@@ -82,7 +82,7 @@ class Worker
                     auto spent = thread_ms();
                     auto seen = tracker->read(frame);
                     for (unsigned i = 0; i < limit; ++i)
-                        out.tracks[i].update(i < frame.faces ? seen.faces[i] : Face{}, frame.time);
+                        out.tracks[i].update(i < frame.faces ? seen.faces[i] : Face{}, frame.time, frame.smoothing);
                     for (auto &t : out.tracks)
                         if (t.speed() > lively)
                             out.moved = frame.time;
@@ -98,6 +98,7 @@ class Worker
                     guard.lock();
                     latest = out;
                     pending = false;
+                    done.notify_one();
                 }
             }
         } catch (...) {
@@ -105,6 +106,7 @@ class Worker
         }
         std::lock_guard guard(lock);
         latest.failed = true;
+        done.notify_one();
     }
 
   public:
@@ -119,11 +121,13 @@ class Worker
         wake.notify_one();
         thread.join();
     }
-    bool read(Result &out)
+    bool read(Result &out, uint64_t budget = 0)
     {
         std::unique_lock guard(lock, std::try_to_lock);
         if (!guard)
             return false;
+        if (budget && pending)
+            done.wait_for(guard, std::chrono::nanoseconds(budget), [&] { return !pending || latest.failed; });
         if (latest.time != out.time || latest.failed)
             out = latest;
         return !pending && !latest.failed;
@@ -162,7 +166,9 @@ class Worker
         frame = about;
         frame.found = std::move(kept);
         frame.found.resize(Found::all * 4);
-        std::copy_n(found, about.faces * Found::face * 4, frame.found.data());
+        Found::each(about, [&](unsigned from, unsigned to) {
+            std::copy(found + from * 4, found + to * 4, frame.found.data() + from * 4);
+        });
         if (about.wide.side > 0)
             std::copy_n(found + Found::wide * 4, (Found::all - Found::wide) * 4, frame.found.data() + Found::wide * 4);
         pending = true;

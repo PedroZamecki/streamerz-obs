@@ -294,7 +294,7 @@ bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
         D3D11_BOX box{from * 16, 0, 0, to * 16, 1, 1};
         context->CopySubresourceRegion(answer.buffer, 0, from * 16, 0, 0, room, 0, &box);
     };
-    copy(0, about.faces * Found::face);
+    Found::each(about, copy);
     if (about.wide.side > 0)
         copy(Found::wide, Found::all);
     return true;
@@ -513,7 +513,7 @@ bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
     auto copy = [](unsigned from, unsigned to) {
         glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, from * 16, from * 16, (to - from) * 16);
     };
-    copy(0, about.faces * Found::face);
+    Found::each(about, copy);
     if (about.wide.side > 0)
         copy(Found::wide, Found::all);
     glBindBuffer(GL_COPY_READ_BUFFER, 0);

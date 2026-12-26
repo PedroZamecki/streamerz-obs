@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The sound against the picture, measured where OBS hands both to an encoder: a camera flashes and a microphone
+// beeps at the same moments, while a slow tracker makes the filter hold the camera back. The other channel is a
+// steady tone, where any click shows.
+#pragma once
+#include "async.h"
+#include <chrono>
+#include <media-io/audio-io.h>
+#include <media-io/video-io.h>
+#include <thread>
+
+namespace in_step
+{
+constexpr unsigned hz = 48000;
+constexpr uint64_t frame_ns = 1000000000 / 30, second = 1000000000;
+static std::mutex guard;
+static std::vector<uint64_t> flashes, beeps;
+static double roughest;
+static std::atomic<bool> going{true};
+
+static void seen(void *, video_data *frame)
+{
+    static bool lit;
+    // Away from where a look is drawn.
+    const bool now_lit = frame->data[0][0] > 128;
+    if (now_lit && !lit) {
+        std::lock_guard hold(guard);
+        flashes.push_back(frame->timestamp);
+    }
+    lit = now_lit;
+}
+static void heard(void *, size_t, audio_data *audio)
+{
+    static float a, b;
+    static uint64_t quiet;
+    auto tone = reinterpret_cast<const float *>(audio->data[0]), beep = reinterpret_cast<const float *>(audio->data[1]);
+    std::lock_guard hold(guard);
+    for (unsigned i = 0; i < audio->frames; ++i) {
+        // A steady tone bends little from one sample to the next. A click bends it sharply.
+        roughest = std::max(roughest, std::abs(double(tone[i]) - 2. * b + a));
+        a = b;
+        b = tone[i];
+        auto at = audio->timestamp + uint64_t(i) * second / hz;
+        if (std::abs(beep[i]) > .1f) {
+            if (at - quiet > second / 4)
+                beeps.push_back(at);
+            quiet = at;
+        }
+    }
+}
+
+// Both from one clock, as a camera and a microphone are.
+static void play(obs_source_t *mic)
+{
+    std::vector<uint32_t> dark(size_t(w) * h, 0xff202020), light(size_t(w) * h, 0xffffffff);
+    const auto from = os_gettime_ns();
+    for (uint64_t i = 0; going; ++i) {
+        const auto at = from + i * frame_ns;
+        if (auto now = os_gettime_ns(); at > now)
+            std::this_thread::sleep_for(std::chrono::nanoseconds(at - now));
+        deliver(camera, w, h, (i % 30 ? dark : light).data(), at);
+        constexpr unsigned n = hz / 30;
+        float left[n], right[n];
+        for (unsigned k = 0; k < n; ++k) {
+            left[k] = .3f * float(std::sin(6.283185307 * 200 * double((i * n + k) % hz) / hz));
+            right[k] = i % 30 || k > hz / 100 ? 0 : .5f * std::sin(6.2831853f * 1000 * float(k) / hz + 1.5707963f);
+        }
+        obs_source_audio sound{};
+        sound.data[0] = reinterpret_cast<uint8_t *>(left);
+        sound.data[1] = reinterpret_cast<uint8_t *>(right);
+        sound.frames = n;
+        sound.speakers = SPEAKERS_STEREO;
+        sound.format = AUDIO_FORMAT_FLOAT_PLANAR;
+        sound.samples_per_sec = hz;
+        sound.timestamp = at;
+        obs_source_output_audio(mic, &sound);
+    }
+}
+
+// How far the sound is behind the picture, in ms, and the sharpest bend of the tone, over some seconds.
+static double measure(const char *what, unsigned seconds)
+{
+    os_sleep_ms(1500);
+    {
+        std::lock_guard hold(guard);
+        flashes.clear();
+        beeps.clear();
+    }
+    os_sleep_ms(seconds * 1000 + 300);
+    std::lock_guard hold(guard);
+    double sum = 0, low = 1e9, high = -1e9;
+    unsigned count = 0;
+    for (auto flash : flashes)
+        for (auto beep : beeps)
+            if (auto off = (double(beep) - double(flash)) / 1e6; std::abs(off) < 400) {
+                sum += off;
+                low = std::min(low, off);
+                high = std::max(high, off);
+                ++count;
+            }
+    check(count + 2 >= seconds, "a flash and a beep every second");
+    auto f = filter();
+    printf("%-34s camera held back %3u ms, sound %+6.1f ms from the picture (%+.1f to %+.1f), sharpest bend %.4f\n", what,
+           f ? f->told.delayMs.load() : 0u, sum / count, low, high, roughest);
+    fflush(stdout);
+    // From the change that came before. The tone itself bends by 0.0002.
+    check(roughest < .001, "no click");
+    roughest = 0;
+    return sum / count;
+}
+
+static int test()
+{
+    w = 320;
+    h = 240;
+    face::factory = []() -> std::unique_ptr<face::Tracker> { return std::make_unique<Script>(); };
+    Isolated obs(30, w, h);
+    obs_audio_info sound{hz, SPEAKERS_STEREO};
+    check(obs_reset_audio(&sound), "sound");
+    open(nullptr, true);
+    obs_source_info info{};
+    info.id = "test_microphone";
+    info.type = OBS_SOURCE_TYPE_INPUT;
+    info.output_flags = OBS_SOURCE_AUDIO;
+    info.get_name = [](void *) { return "Synthetic sound"; };
+    info.create = [](obs_data_t *, obs_source_t *s) -> void * { return s; };
+    info.destroy = [](void *) {};
+    obs_register_source(&info);
+    auto mic = obs_source_create(info.id, "Mic", nullptr, nullptr);
+    obs_set_output_source(0, camera);
+    obs_set_output_source(1, mic);
+    obs_add_raw_video_callback(nullptr, seen, nullptr);
+    obs_add_raw_audio_callback(0, nullptr, heard, nullptr);
+    std::thread player(play, mic);
+    os_sleep_ms(3000); // OBS makes room for late sound at its start, with a click of its own.
+    {
+        std::lock_guard hold(guard);
+        roughest = 0;
+    }
+    const auto before = measure("without a filter", 4);
+    auto mine = std::string(R"("micUuid":")") + obs_source_get_uuid(mic) + '"';
+    auto same = [&](double off, const char *what) { check(std::abs(off - before) < 5, what); };
+    check(says(ask(R"({"op":"set","layers":[{"look":"crown"}],)" + mine + "}"), "\"ready\""), "a look and the microphone");
+    same(measure("a look, answered in time", 4), "in step with a look");
+    slow = 45;
+    same(measure("a slow tracker, one picture", 5), "in step one picture later");
+    check(filter()->told.delayMs == 33, "one picture later");
+    ask(R"({"op":"add","layers":[],"maxDelayMs":100})");
+    slow = 60;
+    same(measure("slower, two pictures", 5), "in step two pictures later");
+    check(filter()->told.delayMs == 67, "two pictures later");
+    ask(R"({"op":"off"})");
+    same(measure("the look taken off", 4), "in step after a look");
+    check(!obs_source_filter_count(mic) && !obs_source_get_sync_offset(mic), "nothing stays on the microphone");
+    going = false;
+    player.join();
+    obs_remove_raw_audio_callback(0, heard, nullptr);
+    obs_remove_raw_video_callback(seen, nullptr);
+    obs_set_output_source(0, nullptr);
+    obs_set_output_source(1, nullptr);
+    obs_source_release(mic);
+    close();
+    return 0;
+}
+} // namespace in_step

@@ -41,7 +41,8 @@ rules are the same in all of them.
 - `streamerz-face` is a separate module and vendor. Keep it out of the ordinary module's
   sources, build identity, dependencies and downloads. The main module's rules stay in force.
 - Only an applied filter on a visible camera may run one low priority worker. Keep one frame
-  in flight. Never wait for inference or for a graphics fence in the render callback. Queue
+  in flight. The render callback waits for the answer about its own picture only until `Pace::deadline`,
+  and not at all once it keeps coming too late. Nothing else is ever waited for there. Queue
   destruction with OBS, discard stale results and release the worker and textures on hide.
 - Keep camera pixels, coordinates and scores in process memory only. Never write, log, expose
   or transmit them. Send requested edge names and the OBS source name only.
