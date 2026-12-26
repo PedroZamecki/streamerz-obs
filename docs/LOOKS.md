@@ -115,8 +115,8 @@ Use one embedded buffer, triangle meshes, float positions and normals, unsigned 
 (float pairs). Normals are calculated if absent. Material colour, metallic, roughness, occlusion, emission, alpha
 and tangent space normal maps are sampled at **vertices** on load. This trades fine texture detail on sparse
 surfaces for no extra texture reads while drawing. Export tangents for normal maps. The shader uses the light
-level from the face, its room reflection and the depth of the head. A static model gets a soft contact shadow
-estimated from its vertices. It cannot see individual hairs.
+level from the face, its room reflection and the depth of the head. A model that stays in one place, moved there
+with `keys` or not, gets a soft contact shadow estimated from its vertices. It cannot see individual hairs.
 
 The first animation loops. Animate translation, rotation or uniform positive scale of a single root with no
 initial transform. Use STEP or LINEAR and up to 1024 keys per channel. Put static parts under that root.

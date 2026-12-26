@@ -226,55 +226,6 @@ class Glb
             to.indices.push_back(start + i);
     }
 
-    // Bake a soft contact shadow onto the skin. Project from the same upper left light as the shader.
-    // A bounded mask keeps the work linear even for a mesh with many overlapping triangles.
-    static void shadow(Look &look)
-    {
-        if (look.animation.duration)
-            return;
-        constexpr int width = 128, height = 96;
-        std::array<float, width * height> mask{}, temp{};
-        bool any = false;
-        for (auto mesh : {&look.solid, &look.clear})
-            for (auto &vertex : mesh->vertices) {
-                auto p = vertex.at;
-                float distance = std::clamp(p.z - 4.f, 0.f, 4.f);
-                if (p.z < 0 || p.y > 10)
-                    continue;
-                auto uv = Canvas::place(flat(p + Point{.3f, -.45f, 0} * distance));
-                int x = int(uv.x * width), y = int(uv.y * height);
-                if (x < 0 || x >= width || y < 0 || y >= height)
-                    continue;
-                auto &v = mask[y * width + x];
-                v = std::max(v, float(vertex.color >> 24) / 255);
-                any = true;
-            }
-        if (!any)
-            return;
-        for (int stride : {1, width, 1, width}) {
-            for (int i = 0; i < width * height; ++i) {
-                float sum = 0;
-                for (int j = -2; j <= 2; ++j) {
-                    int k = i + j * stride;
-                    if (k >= 0 && k < width * height && (stride != 1 || k / width == i / width))
-                        sum += mask[k] * (3 - std::abs(j));
-                }
-                temp[i] = sum / 9;
-            }
-            mask.swap(temp);
-        }
-        auto &paint = look.paint[0];
-        paint.rgba.resize(size_t(paint.w) * paint.h * 4);
-        for (int y = 0; y < paint.h; ++y)
-            for (int x = 0; x < paint.w; ++x) {
-                auto p = paint.rgba.data() + (y * paint.w + x) * 4;
-                p[0] = 77;
-                p[1] = 51;
-                p[2] = 71;
-                p[3] = uint8_t(65 * mask[y * height / paint.h * width + x * width / paint.w]);
-            }
-    }
-
     void animate(Look &look, const Json &roots, float units)
     {
         if (root["animations"].list.empty())
@@ -338,6 +289,65 @@ class Glb
     }
 
   public:
+    // Bake a soft contact shadow onto the skin. Project from the same upper left light as the shader.
+    // A bounded mask keeps the work linear even for a mesh with many overlapping triangles.
+    static void shadow(Look &look)
+    {
+        auto &paint = look.paint[0];
+        paint.rgba.clear();
+        auto &a = look.animation;
+        if (!a.still())
+            return;
+        // Where its keys put it, as the shader does.
+        const Point still = look.on.still(), move = a.translation.keys.empty() ? Point{} : a.translation.keys.front().value;
+        const float size = a.scale.keys.empty() ? 1 : a.scale.keys.front().value.x;
+        Turn turn;
+        if (!a.rotation.keys.empty()) {
+            auto &k = a.rotation.keys.front();
+            turn = {k.w, k.value.x, k.value.y, k.value.z};
+        }
+        constexpr int width = 128, height = 96;
+        std::array<float, width * height> mask{}, temp{};
+        bool any = false;
+        for (auto mesh : {&look.solid, &look.clear})
+            for (auto &vertex : mesh->vertices) {
+                auto p = a.duration ? still + move + turn * (vertex.at - still) * size : vertex.at;
+                float distance = std::clamp(p.z - 4.f, 0.f, 4.f);
+                if (p.z < 0 || p.y > 10)
+                    continue;
+                auto uv = Canvas::place(flat(p + Point{.3f, -.45f, 0} * distance));
+                int x = int(uv.x * width), y = int(uv.y * height);
+                if (x < 0 || x >= width || y < 0 || y >= height)
+                    continue;
+                auto &v = mask[y * width + x];
+                v = std::max(v, float(vertex.color >> 24) / 255);
+                any = true;
+            }
+        if (!any)
+            return;
+        for (int stride : {1, width, 1, width}) {
+            for (int i = 0; i < width * height; ++i) {
+                float sum = 0;
+                for (int j = -2; j <= 2; ++j) {
+                    int k = i + j * stride;
+                    if (k >= 0 && k < width * height && (stride != 1 || k / width == i / width))
+                        sum += mask[k] * (3 - std::abs(j));
+                }
+                temp[i] = sum / 9;
+            }
+            mask.swap(temp);
+        }
+        paint.rgba.resize(size_t(paint.w) * paint.h * 4);
+        for (int y = 0; y < paint.h; ++y)
+            for (int x = 0; x < paint.w; ++x) {
+                auto p = paint.rgba.data() + (y * paint.w + x) * 4;
+                p[0] = 77;
+                p[1] = 51;
+                p[2] = 71;
+                p[3] = uint8_t(65 * mask[y * height / paint.h * width + x * width / paint.w]);
+            }
+    }
+
     void load(Look &look, const std::vector<uint8_t> &file, float scale, Point at)
     {
         *this = {};

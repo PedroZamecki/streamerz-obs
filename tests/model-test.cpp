@@ -86,6 +86,22 @@ int main()
     require(!design(Json::parse(R"({"model":"brass.glb"})"), {}, {}, -1).solid.vertices.empty() &&
                 design(Json::parse(R"({"image":"lynx.png"})"), "/nowhere/look.json", {}, -1).image.w == 900,
             "a look of the gallery brings its files");
+    // The shadow is under the model where it was put, and one that moves or is off the skin has none.
+    auto dark = [](const char *keys) {
+        auto l = design(Json::parse(std::string(R"({"model":"brass.glb","on":"eyes","keys":)") + keys + "}"), {}, {}, -1);
+        auto &c = l.paint[0];
+        float sum = 0, down = 0;
+        for (size_t i = 0; i < c.rgba.size(); i += 4) {
+            sum += c.rgba[i + 3];
+            down += c.rgba[i + 3] * float(i / 4 / size_t(c.w)) / float(c.h);
+        }
+        return std::pair{sum, sum > 0 ? down / sum : 0};
+    };
+    auto put = dark(R"([{"seconds":0},{"seconds":1}])"), lower = dark(R"([{"seconds":0,"move":[0,-3,0]},{"seconds":1,"move":[0,-3,0]}])");
+    require(put.first > 0 && lower.first > 0 && lower.second > put.second + .03f, "the shadow goes with the model");
+    require(!dark(R"([{"seconds":0,"move":[0,30,0]},{"seconds":1,"move":[0,30,0]}])").first &&
+                !dark(R"([{"seconds":0},{"seconds":1,"move":[0,2,0]}])").first,
+            "no shadow left behind");
     auto bytes = model();
     Look look;
     Glb{}.load(look, bytes, 100, {});

@@ -136,6 +136,8 @@ inline Look design(Json j, const std::string &path, const Json &input, int dye)
         look.reach = std::max(look.reach, 7.f);
     }
     j["keys"].checked([&] { animate_look(look, j["keys"]); });
+    if (j["model"] && j["keys"])
+        Glb::shadow(look);
     return look;
 }
 

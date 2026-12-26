@@ -38,5 +38,15 @@ struct Channel {
 struct Animation {
     Channel translation, rotation, scale;
     float duration = 0;
+
+    // Keys that are all the same place a look, and never move it.
+    bool still() const
+    {
+        for (auto c : {&translation, &rotation, &scale})
+            for (auto &k : c->keys)
+                if (auto &a = c->keys.front(); (k.value - a.value).length() > 0 || k.w != a.w)
+                    return false;
+        return true;
+    }
 };
 } // namespace face
