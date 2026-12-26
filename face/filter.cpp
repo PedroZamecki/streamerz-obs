@@ -467,14 +467,20 @@ static bool camera(obs_source_t *source)
     return kind && (!strcmp(kind, "dshow_input") || !strcmp(kind, "v4l2_input") || !strcmp(kind, "pipewire-camera-source"));
 }
 
-static void list_looks(obs_data_t *out)
+// The gallery, or one look as the text it is made of: the start of a look of one's own.
+static void list_looks(obs_data_t *in, obs_data_t *out)
 {
+    std::string only = obs_data_get_string(in, "look");
     auto list = obs_data_array_create();
     for (auto &[name, text] : gallery()) {
+        if (!only.empty() && only != name)
+            continue;
         auto json = Json::parse(text);
         auto item = obs_data_create();
         obs_data_set_string(item, "id", name.c_str());
         obs_data_set_string(item, "group", json["group"].text.c_str());
+        if (!only.empty())
+            obs_data_set_string(item, "art", text.c_str());
         obs_data_array_push_back(list, item);
         obs_data_release(item);
     }
@@ -495,7 +501,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
             obs_data_set_string(out, "why", why);
     };
     if (call.op == "looks")
-        return list_looks(out);
+        return list_looks(in, out);
     const bool off = call.op == "off", write = call.op == "set" || call.op == "add", preview = call.op == "preview";
     if (!off && !write && !preview && call.op != "status" && call.op != "remove")
         return refuse("invalid", "an unknown op");

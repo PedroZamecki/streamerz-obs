@@ -238,6 +238,11 @@ static void test_life()
         check(!alive && !obs_source_filter_count(camera), "a preview leaves nothing on");
     }
 
+    {
+        auto cat = ask(R"({"op":"looks","look":"cat"})");
+        check(says(cat, "art") && says(cat, "\"cat\"") && !says(cat, "crown"), "one look, as it is written");
+    }
+
     // Hidden, then shown.
     check(says(put("cat"), "\"ready\""), "put on");
     run(5, false);
@@ -488,6 +493,27 @@ static void test_long(unsigned pictures)
 
 #include "bench.h"
 
+// One small picture of each look, for a gallery.
+static void draw_previews(const std::string &folder)
+{
+    open();
+    for (auto &[name, text] : face::gallery()) {
+        std::string doing;
+        for (auto word : face::names)
+            if (text.find("\"when\":\"" + std::string(word) + "\"") != std::string::npos)
+                doing = word;
+        auto in = obs_data_create_from_json(("{\"op\":\"preview\",\"doing\":\"" + doing + "\",\"turn\":-12,\"layers\":[{\"look\":\"" + name + "\"}]}").c_str()),
+             out = obs_data_create();
+        face::request(in, out, nullptr);
+        std::string rgb = obs_data_get_string(out, "rgb");
+        check(!rgb.empty(), "a preview");
+        std::ofstream(folder + "/" + name + ".rgb.b64") << rgb;
+        obs_data_release(in);
+        obs_data_release(out);
+    }
+    close();
+}
+
 int main(int argc, char **argv)
 {
     std::string part = argc > 1 ? argv[1] : "";
@@ -500,6 +526,8 @@ int main(int argc, char **argv)
         test_life();
     else if (part == "long")
         test_long(argc > 2 ? unsigned(atoi(argv[2])) : 1200);
+    else if (part == "previews" && argc > 2)
+        draw_previews(argv[2]);
     else if (part == "film" && argc > 2) {
         unsigned one = 1, of = 1;
         check(argc < 4 || (sscanf(argv[3], "%u/%u", &one, &of) == 2 && one && one <= of), "film OUT 1/3");

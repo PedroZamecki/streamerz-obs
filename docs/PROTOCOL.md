@@ -177,7 +177,7 @@ collection.
 
 | op | fields | does |
 | --- | --- | --- |
-| looks | | lists the gallery: `looks`, each with `id` and `group` |
+| looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
 | status | source | what is on |
 | set | source, layers, faces, events | puts these on in place of all others |
 | add | source, layers | puts these on too. One with the same key takes its place |

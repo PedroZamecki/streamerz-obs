@@ -35,7 +35,7 @@ class Face(unittest.TestCase):
         self.assertEqual(text.count('"rgb"'), 1)
         self.assertLess(ask.index('"rgb"'), ask.index('obs_get_source_by_name'))
         self.assertIn('base64(rgb)', ask)
-        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'group'})
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'group', 'art'})
         self.assertIn('fire &= events', text)
 
     def test_no_one_is_recognised(self):
