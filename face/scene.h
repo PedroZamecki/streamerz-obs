@@ -551,20 +551,13 @@ class Scene
     }
     static constexpr Kind Tear() { return Drop; }
 
-    void effects(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers)
+    // Lets go of what flies, and moves it on.
+    void fly(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers)
     {
         for (unsigned i = 0; i < limit; ++i)
-            for (auto &l : layers) {
-                auto it = made.find(l.key);
-                if (it == made.end() || faces[i].here.value <= 0)
-                    continue;
-                auto &m = it->second;
-                for (size_t k = 0; k < m.look->magic.size(); ++k)
-                    if (m.look->magic[k].what >= Rainbow)
-                        stream(faces[i], m.look->magic[k], m.magic[i][k].value * m.when[i].value, l);
-                release(m, i, faces[i], l);
-            }
-        size_t n = 0;
+            for (auto &l : layers)
+                if (auto it = made.find(l.key); it != made.end() && faces[i].here.value > 0)
+                    release(it->second, i, faces[i], l);
         for (auto &p : particles) {
             p.age += dt;
             p.speed.y += p.speed.z * dt;
@@ -576,6 +569,22 @@ class Scene
             p.angle += p.kind == Drop ? 0 : p.spin * dt;
         }
         particles.erase(std::remove_if(particles.begin(), particles.end(), [](auto &p) { return p.age >= p.life; }), particles.end());
+    }
+
+    void effects(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers)
+    {
+        for (unsigned i = 0; i < limit; ++i)
+            for (auto &l : layers) {
+                auto it = made.find(l.key);
+                if (it == made.end() || faces[i].here.value <= 0)
+                    continue;
+                auto &m = it->second;
+                for (size_t k = 0; k < m.look->magic.size(); ++k)
+                    if (m.look->magic[k].what >= Rainbow)
+                        stream(faces[i], m.look->magic[k], m.magic[i][k].value * m.when[i].value, l);
+            }
+        fly(faces, layers);
+        size_t n = 0;
         for (auto &p : particles) {
             float t = p.age / p.life, in = std::min(1.f, p.age * 7), out = std::clamp((1 - t) * 4, 0.f, 1.f);
             float size = p.size * (p.kind == Spark ? std::sin(t * 3.1416f) : in * (2 - in)), c = std::cos(p.angle) * size, s = std::sin(p.angle) * size;
@@ -767,6 +776,17 @@ class Scene
                 it->second.clearAll();
                 it = made.erase(it);
             }
+        }
+    }
+
+    // As if these had been on for a while.
+    void settle(const std::vector<Layer> &layers, const std::array<Shown, limit> &faces, float width, float height)
+    {
+        w = width;
+        h = height;
+        for (int i = 0; i < 45; ++i) {
+            update(layers, faces, 1.f / 30);
+            fly(faces, layers);
         }
     }
 

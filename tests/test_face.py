@@ -15,7 +15,10 @@ class Face(unittest.TestCase):
     def test_nothing_is_saved_or_sent(self):
         for source in CODE:
             text = source.read_text(encoding='utf-8')
-            self.assertNotRegex(text, r'(#include.*(tests/|head\.h|stage\.h)|fixture::|struct Script)', source.name)
+            self.assertNotRegex(text, r'(#include.*(tests/|stage\.h)|struct Script)', source.name)
+            # The drawn head is for previews only.
+            if source.name not in ('head.h', 'preview.h'):
+                self.assertNotRegex(text, r'(#include.*head\.h|fixture::)', source.name)
             self.assertNotRegex(text, r'\b(fopen|fwrite|fstream|ofstream|CreateFile\w*|WriteFile|send|sendto|connect|socket|'
                                       r'WinHttp\w*|curl\w*|obs_data_save\w*|obs_source_update|obs_source_save|os_quick_write\w*)\b', source.name)
 
@@ -23,7 +26,15 @@ class Face(unittest.TestCase):
         text = (ROOT/'face/filter.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
-                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'faces'})
+                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'faces', 'size', 'rgb'})
+        # The one picture in an answer is of the drawn head: what makes it can't reach a source of OBS, and an
+        # answer with it is given before any camera is looked for.
+        shot = (ROOT/'face/preview.h').read_text(encoding='utf-8')
+        self.assertNotRegex(shot, r'\b(obs_source\w*|obs_get_\w+|obs_filter\w*|capture|Capture|Filter|Worker)\b')
+        ask = text[text.index('static void request('):]
+        self.assertEqual(text.count('"rgb"'), 1)
+        self.assertLess(ask.index('"rgb"'), ask.index('obs_get_source_by_name'))
+        self.assertIn('base64(rgb)', ask)
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'group'})
         self.assertIn('fire &= events', text)
 

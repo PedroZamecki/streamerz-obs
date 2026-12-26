@@ -68,8 +68,7 @@ struct Preview {
         bool ok = picture && copy && scene.ready();
         if (ok) {
             // What pops up or flies has had a second and a half to do so.
-            for (int i = 0; i < 45; ++i)
-                scene.update(layers, shown, 1.f / 30);
+            scene.settle(layers, shown, float(n), float(n));
             auto image = tone ? render(plain, n, n, [&] { scene.toned(picture, tone); }) : picture;
             auto out = image ? render(whole, n, n, [&] {
                 sprite(image, n, n);
