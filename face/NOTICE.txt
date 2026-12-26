@@ -15,7 +15,7 @@ The Brass glasses are adapted from "Sunglasses Khronos" by Eric Chadwick of
 Darmstadt Graphics Group GmbH, 2024, in the Khronos glTF Sample Assets:
 https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SunglassesKhronos
 They are licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
-The logo was removed, and the materials, position and scale changed. No
+The logo was removed, and the arms, materials, position and scale changed. No
 endorsement is implied.
 
 Embedded model images use stb_image by Sean Barrett and contributors, under
