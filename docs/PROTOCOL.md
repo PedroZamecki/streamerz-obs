@@ -169,50 +169,53 @@ and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom
   The colours are sRGB, already multiplied by how much the pixel covers.
 - The second plane has 8 bytes for a block, as the alpha of DXT5: how much the pixel covers.
 
-## Face filters (separate module, development)
+## Face filters (separate module)
 
-Vendor `streamerz-face`, request `filter`. The ordinary `streamerz` module has no dependency
-on this one. This protocol starts at 1. Without the tracker a request answers `no_runner`
-before attaching a filter. No module opens a camera. Use an existing DirectShow, V4L2 or
-PipeWire camera input on this computer.
+Vendor `streamerz-face`, request `filter`. How it works is in [FACE.md](FACE.md). It opens no camera itself: it works on
+a DirectShow, V4L2 or PipeWire camera that is already in OBS. What is on is kept in memory only, never in the scene
+collection.
 
-| op | fields | effect |
+| op | fields | does |
 | --- | --- | --- |
-| status | source | Read selected preset, last workerUs and requested tracking rate, zero until measured |
-| set | source, preset | Apply to this camera in every scene, replacing its previous session choice |
-| off | source | Remove the module's filter. Repeating off succeeds |
+| looks | | lists the gallery: `looks`, each with `id` and `group` |
+| status | source | what is on |
+| set | source, layers, faces, events | puts these on in place of all others |
+| add | source, layers | puts these on too. One with the same key takes its place |
+| remove | source, key | takes one off |
+| off | source | takes all off and the filter away |
 
-A successful answer has `state: ready`. `invalid`, `no_input`, `no_runner`, `conflict`, `busy`
-and `failed` mean the request could not run. Another filter with the same name stays untouched.
-`retrying` means the graphics or worker path failed and is restarting with a growing delay.
-A timed choice ends in OBS even when Streamerz has closed. Choices are in memory only.
+`source` is the name of the camera in OBS. A layer:
 
-For `set`, combine IDs from [the gallery](../face/gallery.txt) with commas, up to 64 drawing
-layers. Or use `picture` with `picture` set to an existing OBS image source name and `point`
-set to a landmark index from 0 to 477 (default 1). No file path is accepted. Optional integers:
-
-| field | range | default |
+| field | | without it |
 | --- | --- | --- |
-| size, percent | 10 to 300 | 100 |
-| x, y, percent of eye span | -200 to 200 | 0 |
-| angle, degrees clockwise | -180 to 180 | 0 |
-| opacity, percent | 0 to 100 | 100 |
-| tint, RGB | 0 to 16777215 | 16777215 |
-| faces | 1 to 3 | 1 |
-| seconds | 0 to 3600 | 0, until changed |
-| events | 0 to 63 | 0, none |
+| look | an id of the gallery | one of look, art and picture is needed |
+| art | a look as text ([LOOKS.md](LOOKS.md)) | |
+| picture | the name of an image source in OBS | |
+| on | for a picture, the place on the face | nose |
+| key | to tell it from the others, up to 64 letters | the look's id |
+| size | percent, 10 to 300 | 100 |
+| x, y | to the right and up, in hundredths of the width between the eyes, -200 to 200 | 0 |
+| angle | degrees clockwise, -180 to 180 | 0 |
+| opacity | percent, 0 to 100 | 100 |
+| color | 0xRRGGBB, for the parts that take one | as drawn |
+| seconds | goes by itself, up to 3600, also with Streamerz closed | 0, stays |
 
-The bits 1, 2, 4, 8, 16 and 32 request the vendor events `mouth`, `brows`, `smile`, `blink`,
-`found` and `lost`. Only an edge across all faces fires. One face entering starts presence,
-the last leaving ends it. Expressions switch on at 0.65 and reset below 0.38. The only event
-field is `source`. No frame, landmark, score or person identifier is in a reply or event.
+`faces` is how many to follow, 1 to 3. `events` adds up what to tell: 1 `mouth`, 2 `brows`, 4 `smile`, 8 `blink`,
+16 `wink_left`, 32 `wink_right`, 64 `kiss`, 128 `found`, 256 `lost`. `faces` and `events` stay as they are when left out.
 
-### Drawing a preset
+The answer has `state`:
 
-Edit `face/gallery.txt` and rebuild. One row makes one layer. Lines starting with # are comments.
-The fields are the preset ID, shape, landmark, eight hexadecimal digits RRGGBBAA, x and y offsets,
-horizontal and vertical radii, clockwise degrees, depth and expression (or a hyphen). Distances
-are in spans between the outer eye corners. Depth towards the viewer is positive. Negative
-tips are clipped against the forehead. Shapes are `disk`, `ring`, `fade`, `star`, `heart`,
-`tip`, `lips` (two loops of mouth points) and `warp`. For a warp the depth is the signed
-strength. The outer texture coordinates stay fixed. Warps draw before the other layers.
+| state | |
+| --- | --- |
+| ready | done |
+| retrying | the graphics card or the tracker failed. It tries again by itself, after 1 second to 1 minute |
+| invalid | nothing was changed. `why` says what is wrong |
+| no_input | no camera has this name |
+| conflict | the camera has a filter of someone else with our name |
+| failed | OBS could not add the filter |
+
+And, but for `looks` and `off`: `layers` (each `key`, and `left` in seconds or 0), `faces` seen now, `rate` in looks a
+second and `workerUs`, the processor time of one look.
+
+An event is a vendor event with one field, `source`, sent when an expression starts, a first face is found or the last
+one is lost. No picture, point or score is ever in an answer or an event.

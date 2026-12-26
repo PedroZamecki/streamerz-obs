@@ -1,0 +1,117 @@
+# Face filters
+
+`streamerz-face` is a module of its own. The ordinary Streamerz module knows nothing about it, and without it nothing
+of what follows is on the computer. How Streamerz talks to it is in [PROTOCOL.md](PROTOCOL.md), and how to draw a look
+of your own in [LOOKS.md](LOOKS.md).
+
+## How it works
+
+1. OBS draws the camera. While a look is on and the camera is on screen, the graphics card cuts a square of 256 points
+   out of it for each face that is followed, turned so that the eyes are level. Until there is a face it makes a small
+   copy of the picture instead, 128 points wide, in turns of the whole and of a part.
+2. The copy is read some pictures later, when the card says it is there. OBS never waits for it.
+3. One thread of low priority runs the models on it: one to find a face, one for its 478 points, and one for its
+   expressions, only when something waits for an expression. It looks up to 20 times a second and less on a slow or
+   busy computer. There is never more than one look under way.
+4. The head's place, turn and speed are kept apart from how the skin moves on it. At each picture of OBS the head is
+   moved on to where it is by now, so that what it wears doesn't trail behind.
+5. The card draws the looks: paint on the skin, bent places, solid shapes with depth of their own, then effects.
+
+Nothing about a face is saved, logged or sent. Pictures, points and scores stay in memory and are written over by the
+next look. What leaves the module is the name of the camera and one word, as `smile`, and only when asked for. No one
+is recognised, and no age or gender is guessed. `tests/test_face.py` reads the source for all of this.
+
+With nothing on, or with the camera hidden, there is no thread, model or texture. The drawing code stays with the
+graphics card from the first look until OBS closes (about 0.6 MB): OBS leaks memory each time it is made again.
+
+## What it costs
+
+Measured in an isolated libobs with a drawn head that moves as a person who talks does, on a laptop's Core i7-1355U and
+its Iris Xe, while other builds ran. Each number is on top of the same camera without the filter.
+
+| | 1280x720 at 30 | 1920x1080 at 60 |
+| --- | --- | --- |
+| Processor, of all 12 threads | 1.5 to 1.8% | 1.2 to 1.3% |
+| Graphics time in each picture, makeup | 0.24 ms | 0.56 ms |
+| the same, sunglasses | 0.48 ms | 0.72 ms |
+| the same, crown, makeup and hearts together | 0.76 ms | 1.04 ms |
+| Late pictures | 0 of 720 | 0 of 1440 |
+| Memory, one look (with the card's) | 40 MiB | 46 to 66 MiB |
+| Memory, those three together | 64 MiB | 88 MiB |
+| Drawn behind the head | about 10 ms | about 6 ms |
+
+Held to four of the small cores of the same computer, as a laptop with 4 threads: about 2.1 to 2.5% of 12 threads, which
+is 6 to 8% of four, 15 looks a second and no late picture. When a look costs too much or other programs need the time,
+it looks 15, 10 or 5 times a second, and more again when it can.
+
+The points are 2 to 3 of a 720p picture off the drawn head's (0.12 to 0.15 cm). Most of that is the model: exact points
+given to our part come out 0.3 off when still and 2 when moving fast. Turned by 60 degrees they are 9 off, and with a
+hand over the mouth 12.
+
+## Building it
+
+Python 3.10, CMake and the two archives named in [face-dependencies.cmake](../scripts/face-dependencies.cmake), which
+checks what they contain. Archives that are already in the folder, as `model.zip` and `ncnn.zip`, are not fetched again.
+
+```sh
+mkdir -p build/face && cd build/face
+cmake -P ../../scripts/face-dependencies.cmake
+python3 ../../scripts/build-face-runtime.py ncnn runtime
+cd ../..
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_FACE=ON -DSTREAMERZ_OBS_TEST=ON \
+  -DSTREAMERZ_FACE_MODELS="$PWD/build/face/model" -Dncnn_DIR="$PWD/build/face/runtime/dist/lib/cmake/ncnn"
+cmake --build build --parallel 4
+```
+
+On Windows, in a developer PowerShell, add `-A x64 -DSTREAMERZ_OBS_SDK=ON` instead of using an installed OBS SDK, and
+build with `--config Release`.
+
+## Testing it
+
+There is no camera, no window and no picture of a person in any test. `tests/head.h` draws a head whose points are
+known exactly, for any turn, size, expression, skin and light.
+
+```sh
+xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
+```
+
+| test | what it proves |
+| --- | --- |
+| `tracking-test` | pose, tremble, delay, expressions that don't flicker, slowing down |
+| `inference-test still` | 19 kinds of picture (turned, dark, glasses, a hand, far) and 160 without a face |
+| `inference-test moving` | a moving head, two faces, leaving and coming back |
+| `inference-test cost` | what a look costs |
+| `face-test looks 1/3` | each look against `tests/looks.png`, and that bends leave the background alone |
+| `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
+| `face-test long` | memory after thousands of pictures |
+
+`scripts/on-card.sh CMD` runs a test on the real graphics card, under a compositor without a screen (it needs sway).
+
+### One minute benchmark
+
+```sh
+scripts/on-card.sh build/face-test bench                              # Linux
+```
+```powershell
+cd "C:\Program Files\obs-studio\bin\64bit"                            # Windows: OBS's own files are used
+& "C:\path\to\face-test.exe" bench
+```
+
+It measures the camera alone, then four sets of looks. `bench 1920 1080 60 8 crown,glam` picks the size, the rate, the
+seconds for each and the looks. *graphics* is the card's time for the camera and its filter in one picture, *late* what
+OBS could not draw in time, *behind* how long after the head the drawing arrives.
+
+### Pictures and a film
+
+```sh
+scripts/on-card.sh scripts/face-gallery.sh OUT build/face-test
+```
+
+After a change to the art that is meant, copy `OUT/looks.png` to `tests/looks.png`.
+
+## Licenses
+
+The module is GPL-3.0-or-later, as this project's GPL-2.0-or-later allows, because the models are Apache-2.0. ncnn is
+BSD-3-Clause. The models are Google's MediaPipe Face Landmarker (the detector, the landmarks, the expressions and the
+face mesh). They are converted at build time by `scripts/face_model.py`, which uses only Python itself. No model is in
+this repository. The looks are drawn here.

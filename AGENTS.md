@@ -45,5 +45,9 @@ rules are the same in all of them.
   destruction with OBS, discard stale results and release the worker and textures on hide.
 - Keep camera pixels, coordinates and scores in process memory only. Never write, log, expose
   or transmit them. Send requested edge names and the OBS source name only.
-- Use the isolated synthetic input in `tests/face-test.cpp`. Never put its scripted tracker in
-  the module. A build without inference must say so before reading any camera.
+- Tests use the drawn head (`tests/head.h`), never a picture of a person, a camera or the screen in use. The scripted
+  tracker (`tests/stage.h`) never gets into the module.
+- Measure a change with `face-test bench` on a real card (`scripts/on-card.sh`), and look at every look with
+  `scripts/face-gallery.sh`. Put the numbers in `docs/FACE.md`.
+- A look is data (`docs/LOOKS.md`), drawn here: never a copy of another app's.
+- Windows headers define `near`, `far` and `small`: don't use them as names.
