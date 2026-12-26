@@ -328,8 +328,7 @@ class Scene
               z = p.turn.back() * Point{0, 0, 1} * p.scale;
         set("turn0", x.x, x.y, x.z, p.origin.x);
         set("turn1", y.x, y.y, y.z, p.origin.y);
-        // OBS looks along the other way in OpenGL than in Direct3D.
-        set("turn2", z.x, z.y, z.z, gs_get_device_type() == GS_DEVICE_OPENGL ? 1.f : -1.f);
+        set("turn2", z.x, z.y, z.z, 0);
         Point still, at;
         float angle = 0;
         if (look) {

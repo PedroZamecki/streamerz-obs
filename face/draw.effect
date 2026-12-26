@@ -114,7 +114,8 @@ float4 head(float3 p)
     float3 r = float3(dot(turn0.xyz, p), dot(turn1.xyz, p), dot(turn2.xyz, p));
     // Seen from about 60 cm, as a camera on a screen does; the skin of the face keeps its size.
     float near = 56.0 / max(60.0 - r.z / swing.w, 20.0);
-    return float4(turn0.w + r.x * near, turn1.w - r.y * near, turn2.w * r.z / swing.w, 1.0);
+    // Larger is closer, in Direct3D too: OBS turns the depth around by itself there.
+    return float4(turn0.w + r.x * near, turn1.w - r.y * near, r.z / swing.w, 1.0);
 }
 
 Solid solid_vertex(Solid v)
