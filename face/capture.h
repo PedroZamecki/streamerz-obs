@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "compute.h"
 #include "scene.h"
 #include "worker.h"
 #ifdef _WIN32
@@ -64,6 +65,10 @@ struct Fence {
 struct Capture {
     gs_texrender_t *atlas = nullptr;
     gs_stagesurf_t *stage = nullptr;
+    // Runs the models, when it can: then no picture is copied back.
+    std::shared_ptr<Card> card;
+    Card::Answer answer;
+    bool counted = false;
     Fence fence;
     Frame about;
     unsigned looks = 0, rows = 0;
@@ -72,11 +77,18 @@ struct Capture {
     void lost()
     {
         fence.clear();
+        answer.clear();
+        if (card)
+            card->lost();
+        card = nullptr;
         staged = next = 0;
     }
+    // Still being made, on the tracker's thread.
+    bool waiting() const { return card && !card->ready() && !card->failed(); }
     void clear()
     {
         fence.clear();
+        answer.clear();
         gs_stagesurface_destroy(stage);
         gs_texrender_destroy(atlas);
         *this = {};
@@ -114,11 +126,12 @@ struct Capture {
             stage = nullptr;
         }
         rows = Frame::rows(faces);
-        if (!stage)
+        const bool on_card = card && card->ready();
+        if (!stage && !on_card)
             stage = gs_stagesurface_create(crop_size, rows, GS_RGBA);
         if (!atlas)
-            atlas = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-        if (!stage || !atlas)
+            atlas = gs_texrender_create(on_card ? GS_RGBA_UNORM : GS_RGBA, GS_ZS_NONE);
+        if (!(stage || on_card) || !atlas)
             return false;
         gs_texrender_reset(atlas);
         if (!gs_texrender_begin_with_color_space(atlas, crop_size, rows, GS_CS_SRGB))
@@ -131,7 +144,11 @@ struct Capture {
         gs_texrender_end(atlas);
         if (!cut)
             return false;
-        gs_stage_texture(stage, gs_texrender_get_texture(atlas));
+        if (!on_card)
+            gs_stage_texture(stage, gs_texrender_get_texture(atlas));
+        else if (!card->run(gs_texrender_get_texture(atlas), about, answer))
+            return false;
+        counted = on_card;
         if (!fence.insert())
             return false;
         staged = now;
@@ -146,6 +163,16 @@ struct Capture {
             return true;
         if (!fence.ready())
             return now - staged < 500000000;
+        if (counted) {
+            auto found = card ? card->map(answer) : nullptr;
+            if (!found)
+                return false;
+            if (now - staged < 250000000)
+                worker.offer(found, about);
+            card->unmap(answer);
+            staged = 0;
+            return true;
+        }
         uint8_t *pixels;
         uint32_t stride;
         if (!gs_stagesurface_map(stage, &pixels, &stride))

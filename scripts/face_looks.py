@@ -35,3 +35,6 @@ if __name__ == '__main__':
     with (folder/'effect.h').open('w', encoding='utf-8', newline='\n') as header:
         drawing = (FACE/'draw.effect').read_text(encoding='utf-8')
         header.write('#pragma once\nnamespace face {\nconstexpr char drawing[] =\n'+text(drawing)+';\n}\n')
+    with (folder/'compute-text.h').open('w', encoding='utf-8', newline='\n') as header:
+        jobs = (FACE/'compute.glsl').read_text(encoding='utf-8')
+        header.write('#pragma once\nnamespace face {\nconstexpr char compute_text[] =\n'+text(jobs)+';\n}\n')

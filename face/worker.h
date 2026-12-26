@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <thread>
 #ifdef _WIN32
@@ -18,12 +19,17 @@ namespace face
 struct Result {
     std::array<Motion, limit> tracks{};
     std::array<Crop, limit> next{};
-    uint64_t time = 0, took = 0;
+    uint64_t time = 0, took = 0, moved = 0;
     Rate rate;
     unsigned costUs = 0;
     float light = 0;
-    bool failed = false;
+    bool failed = false, card = false;
+    // For two thirds of a second nothing has moved, or nobody is there.
+    bool calm() const { return time > moved + 660000000; }
 };
+
+// Centimetres a second. Under it a face holds still, as far as the grain of a camera lets one tell.
+constexpr float lively = 2;
 
 inline double thread_ms()
 {
@@ -51,7 +57,7 @@ class Worker
     std::atomic<bool> closing{false};
     std::thread thread;
 
-    void run(Factory make)
+    void run(Factory make, std::function<void()> before)
     {
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -59,6 +65,9 @@ class Worker
         setpriority(PRIO_PROCESS, 0, 5);
 #endif
         try {
+            if (before)
+                before();
+            before = nullptr;
             auto tracker = make();
             if (tracker) {
                 float mean = 5;
@@ -74,6 +83,9 @@ class Worker
                     auto seen = tracker->read(frame);
                     for (unsigned i = 0; i < limit; ++i)
                         out.tracks[i].update(i < frame.faces ? seen.faces[i] : Face{}, frame.time);
+                    for (auto &t : out.tracks)
+                        if (t.speed() > lively)
+                            out.moved = frame.time;
                     out.next = seen.next;
                     out.light = seen.light > 0 ? seen.light : out.light;
                     auto wall = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -82,6 +94,7 @@ class Worker
                     out.costUs = unsigned(mean * 1000);
                     out.rate.sample(mean, wall, std::thread::hardware_concurrency());
                     out.time = frame.time;
+                    out.card = !frame.found.empty();
                     guard.lock();
                     latest = out;
                     pending = false;
@@ -95,7 +108,8 @@ class Worker
     }
 
   public:
-    explicit Worker(Factory make) : thread(&Worker::run, this, make) {}
+    // `before` runs first, on the worker's thread.
+    explicit Worker(Factory make, std::function<void()> before = nullptr) : thread(&Worker::run, this, make, std::move(before)) {}
     ~Worker()
     {
         {
@@ -123,6 +137,7 @@ class Worker
         auto kept = std::move(frame.pixels);
         frame = about;
         frame.pixels = std::move(kept);
+        frame.found.clear();
         const unsigned rows = Frame::rows(about.faces), pitch = crop_size * 4;
         frame.pixels.resize(size_t(rows) * pitch);
         // Skip the unused detector strip on tracked pictures. Its offset stays fixed for the models.
@@ -132,6 +147,24 @@ class Worker
         else
             for (unsigned y = first; y < rows; ++y)
                 std::copy_n(pixels + size_t(stride) * y, pitch, frame.pixels.data() + size_t(y) * pitch);
+        pending = true;
+        guard.unlock();
+        wake.notify_one();
+        return true;
+    }
+    // The same with what the card found.
+    bool offer(const float *found, const Frame &about)
+    {
+        std::unique_lock guard(lock, std::try_to_lock);
+        if (!guard || pending || latest.failed)
+            return false;
+        auto kept = std::move(frame.found);
+        frame = about;
+        frame.found = std::move(kept);
+        frame.found.resize(Found::all * 4);
+        std::copy_n(found, about.faces * Found::face * 4, frame.found.data());
+        if (about.wide.side > 0)
+            std::copy_n(found + Found::wide * 4, (Found::all - Found::wide) * 4, frame.found.data() + Found::wide * 4);
         pending = true;
         guard.unlock();
         wake.notify_one();

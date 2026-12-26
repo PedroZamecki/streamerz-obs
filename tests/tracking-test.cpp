@@ -104,6 +104,8 @@ int main()
     for (int i = 0; i < 400; ++i)
         r.sample(1, 2, 12);
     require(r.hz() == 60 && r.target(Quality::Lightest) == 10, "camera rate when it fits");
+    require(r.target(Quality::Automatic, true) == 30 && r.target(Quality::Automatic, true, true) == 15 &&
+                r.target(Quality::Fastest, true, true) == 60 && r.target(Quality::Lightest, true) == 10, "rates on the card, and of a still head");
     for (int i = 0; i < 400; ++i)
         r.sample(1, 2, 4);
     require(r.hz() == 20 && r.target(Quality::Fastest) == 60, "keep the old budget on four threads");

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Google's face detector, landmarks and expressions, run by ncnn on one thread of the processor.
+// Google's face detector, landmarks and expressions. The first two run on the graphics card (compute.h) or, without
+// one that can, by ncnn on one thread of the processor. The expressions are too small to be worth a trip there.
 #include "inference.h"
 #include "weights.h"
 #include <chrono>
@@ -49,6 +50,17 @@ ncnn::Mat output(ncnn::Extractor &run, const char *name)
     return out;
 }
 
+// One result of a model, from the processor or from the card.
+struct Numbers {
+    ncnn::Mat mat;
+    const float *found = nullptr;
+    unsigned plane = 1;
+    float operator()(unsigned c, unsigned i) const
+    {
+        return found ? found[(c / 4 * plane + i) * 4 + c % 4] : mat.channel(int(c))[i];
+    }
+};
+
 // The points the expression model was trained on, in its order.
 constexpr unsigned short told[] = {
     0,   1,   4,   5,   6,   7,   8,   10,  13,  14,  17,  21,  33,  37,  39,  40,  46,  52,  53,  54,  55,
@@ -62,10 +74,7 @@ static_assert(sizeof(told) / sizeof(*told) == 146);
 
 class Landmarker final : public Tracker
 {
-    Model detector{face_detector_graph, face_detector_weights, sizeof(face_detector_weights)};
-    Model landmarks{face_landmarks_detector_graph, face_landmarks_detector_weights,
-                    sizeof(face_landmarks_detector_weights)};
-    std::unique_ptr<Model> blendshapes;
+    std::unique_ptr<Model> detector, landmarks, blendshapes;
     std::array<unsigned, limit> serials{};
     std::array<Point, limit> centre{};
     std::array<float, limit> size{};
@@ -78,26 +87,40 @@ class Landmarker final : public Tracker
             Crop crop;
             float score;
         };
-        auto run = detector.start("v0", input(frame.pixels.data(), wide_size, 1 / 127.5f, -1));
+        std::unique_ptr<ncnn::Extractor> run;
+        if (frame.found.empty()) {
+            if (!detector)
+                detector = std::make_unique<Model>(face_detector_graph, face_detector_weights, sizeof(face_detector_weights));
+            run = std::make_unique<ncnn::Extractor>(
+                detector->start("v0", input(frame.pixels.data(), wide_size, 1 / 127.5f, -1)));
+        }
         std::vector<Candidate> found;
         for (int grid : {16, 8}) {
-            auto scores = output(run, grid == 16 ? "score16" : "score8");
-            auto boxes = output(run, grid == 16 ? "box16" : "box8");
-            if (scores.w != grid || scores.h != grid || boxes.c != 16 * scores.c)
-                throw std::runtime_error("invalid detector output");
-            for (int a = 0; a < scores.c; ++a) {
-                const float *channel = scores.channel(a);
+            const int each = grid == 16 ? 2 : 6;
+            Numbers scores, boxes;
+            if (run) {
+                scores.mat = output(*run, grid == 16 ? "score16" : "score8");
+                boxes.mat = output(*run, grid == 16 ? "box16" : "box8");
+                if (scores.mat.w != grid || scores.mat.h != grid || scores.mat.c != each || boxes.mat.c != 16 * each)
+                    throw std::runtime_error("invalid detector output");
+            } else {
+                scores.found = frame.found.data() + 4 * (grid == 16 ? Found::score16 : Found::score8);
+                boxes.found = frame.found.data() + 4 * (grid == 16 ? Found::box16 : Found::box8);
+                scores.plane = boxes.plane = unsigned(grid * grid);
+            }
+            for (int a = 0; a < each; ++a) {
                 for (int i = 0; i < grid * grid; ++i) {
                     // A logit: 0.4 is nearly 60 in 100.
-                    if (!(channel[i] > .4f))
+                    const float score = scores(unsigned(a), unsigned(i));
+                    if (!(score > .4f))
                         continue;
-                    auto at = [&](int k) { return boxes.channel(16 * a + k)[i] / wide_size; };
+                    auto at = [&](int k) { return boxes(unsigned(16 * a + k), unsigned(i)) / wide_size; };
                     float x = (i % grid + .5f) / grid - .5f, y = (float(i / grid) + .5f) / grid - .5f;
                     auto p = frame.wide.map(x + at(0), y + at(1));
                     float side = 1.5f * frame.wide.side * std::max(at(2), at(3));
                     if (p.x < 0 || p.y < 0 || p.x >= frame.w || p.y >= frame.h || !(side >= 24 && side < 3 * frame.w))
                         continue;
-                    found.push_back({{p.x, p.y, side, std::atan2(at(7) - at(5), at(6) - at(4))}, channel[i]});
+                    found.push_back({{p.x, p.y, side, std::atan2(at(7) - at(5), at(6) - at(4))}, score});
                 }
             }
         }
@@ -126,14 +149,24 @@ class Landmarker final : public Tracker
     bool follow(const Frame &frame, unsigned slot, Face &f)
     {
         auto &crop = frame.crops[slot];
-        auto run = landmarks.start("v0", input(frame.crop(slot), crop_size, 1 / 255.f, 0));
-        if (!(output(run, "presence")[0] > 0))
-            return false;
-        auto at = output(run, "points");
-        if (at.c != points * 3)
-            throw std::runtime_error("invalid landmark output");
+        Numbers at;
+        if (frame.found.empty()) {
+            if (!landmarks)
+                landmarks = std::make_unique<Model>(face_landmarks_detector_graph, face_landmarks_detector_weights,
+                                                    sizeof(face_landmarks_detector_weights));
+            auto run = landmarks->start("v0", input(frame.crop(slot), crop_size, 1 / 255.f, 0));
+            if (!(output(run, "presence")[0] > 0))
+                return false;
+            at.mat = output(run, "points");
+            if (at.mat.c != points * 3)
+                throw std::runtime_error("invalid landmark output");
+        } else {
+            at.found = frame.found.data() + size_t(slot) * Found::face * 4;
+            if (!(at.found[Found::presence * 4] > 0))
+                return false;
+        }
         for (unsigned i = 0; i < points; ++i) {
-            auto coord = [&](int k) { return at.channel(3 * i + k)[0] / crop_size; };
+            auto coord = [&](int k) { return at(3 * i + unsigned(k), 0) / crop_size; };
             auto p = crop.map(coord(0) - .5f, coord(1) - .5f);
             p.z = -coord(2) * crop.side;
             if (!std::isfinite(p.x + p.y + p.z))
@@ -201,7 +234,10 @@ class Landmarker final : public Tracker
             if (!serials[i])
                 serials[i] = ++serial;
             seen.faces[i].serial = serials[i];
-            if (!i) {
+            if (!i && !frame.found.empty()) {
+                sum = frame.found[Found::light * 4] * 255;
+                count = 1;
+            } else if (!i) {
                 // How light the middle of the face is, so that what is drawn on it can match.
                 auto p = frame.crop(i);
                 for (unsigned y = 88; y < 176; y += 8)

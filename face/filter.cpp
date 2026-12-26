@@ -19,6 +19,7 @@ constexpr char id[] = "streamerz_face", title[] = "Streamerz face filters";
 constexpr unsigned found_event = Count, lost_event = Count + 1, events_all = (1u << (Count + 2)) - 1, most_layers = 12;
 static obs_websocket_vendor vendor;
 static Factory factory = cpu_tracker;
+static bool on_card = true;
 // Tests move the time by hand, and tick when they draw.
 static bool by_hand = false;
 static uint64_t (*clock_ns)() = os_gettime_ns;
@@ -90,7 +91,7 @@ struct Filter {
     uint64_t retry = 0, delay = 0, last = 0;
     explicit Filter(obs_source_t *s) : self(s) {}
 #ifdef _WIN32
-    bool watching = false;
+    bool watching = false, again = false;
     void watch_device()
     {
         if (watching)
@@ -100,6 +101,7 @@ struct Filter {
             auto f = static_cast<Filter *>(data);
             f->capture.lost();
             f->stamp[0] = f->stamp[1] = f->displayed = 0;
+            f->again = true;
         };
         callbacks.device_loss_rebuild = [](void *, void *) {};
         callbacks.data = this;
@@ -278,10 +280,22 @@ struct Filter {
         else
             last = now;
         bool sample = false;
+#ifdef _WIN32
+        // A new device: the models are made again on it.
+        if (std::exchange(again, false))
+            stop();
+#endif
         if (follow) {
             if (!worker) {
                 try {
-                    worker = std::make_unique<Worker>(factory);
+                    auto card = on_card && factory == cpu_tracker ? Card::shared() : nullptr;
+                    if (card && card->failed())
+                        card = nullptr;
+                    capture.card = card;
+                    worker = std::make_unique<Worker>(factory, [card] {
+                        if (card)
+                            card->make();
+                    });
                 } catch (...) {
                     fail(now);
                     return plain();
@@ -295,12 +309,12 @@ struct Filter {
                 fail(now);
                 return plain();
             }
-            sample = idle && !capture.staged && now >= capture.next;
+            sample = idle && !capture.staged && now >= capture.next && !capture.waiting();
             if (result.time) {
                 retry = delay = 0;
                 told.retrying = false;
                 told.costUs = result.costUs;
-                told.hz = result.rate.target(quality);
+                told.hz = result.rate.target(quality, result.card, result.calm());
             }
         }
         light += ((result.light > 0 ? result.light : .5f) - light) * std::min(1.f, dt * 3);
@@ -342,7 +356,7 @@ struct Filter {
         bool expressions = (events & ((1u << Count) - 1)) != 0;
         for (auto &l : layers)
             expressions |= l.look->expressions();
-        if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions, result.rate.target(quality)))) {
+        if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions, result.rate.target(quality, capture.card && capture.card->ready(), result.calm())))) {
             fail(now);
             return plain();
         }

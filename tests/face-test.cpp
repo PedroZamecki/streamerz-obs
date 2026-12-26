@@ -3,6 +3,7 @@
 //   looks [1/3]   each look against its saved picture, and what it may not touch; or a part of them
 //   looks DIR     saves the pictures
 //   life          off, hidden, bad requests, failures, events, closing in the middle
+//   card          the models on the graphics card say what they say on the processor
 //   long [N]      N pictures, and the memory after them
 //   bench ...     what it costs here (docs/FACE.md)
 //   film OUT 1/3  raw 720p pictures of every look on a moving head
@@ -540,9 +541,98 @@ static void draw_previews(const std::string &folder)
     close();
 }
 
+// The same cut-outs for both. Also on a renderer without a card, where the filter itself uses the processor.
+static void test_card()
+{
+    face::allow_software_card();
+    std::shared_ptr<face::Card> card;
+    obs_enter_graphics();
+    card = face::Card::shared();
+    obs_leave_graphics();
+    if (card->failed()) {
+        printf("  this card can't\n");
+        check(getenv("STREAMERZ_FACE_NO_CARD"), "a card that runs the models");
+        return;
+    }
+    // As the filter does: made aside, while the graphics thread goes on.
+    std::thread([&] { card->make(); }).join();
+    check(card->ready(), "the models are on the card");
+    constexpr unsigned side = face::crop_size, wide = face::wide_size;
+    face::Card::Answer answer;
+    float worst = 0, light = 0;
+    unsigned faces = 0, found = 0;
+    for (int n = 0; n < 4; ++n) {
+        face::Frame f;
+        f.time = 1;
+        f.w = f.h = 4 * side;
+        f.faces = 3;
+        f.pixels.assign(size_t(face::Frame::rows(3)) * side * 4, 40);
+        // The third place has no face in it, so that one is looked for as well.
+        for (unsigned i = 0; i < 3; ++i) {
+            fixture::Head head;
+            head.scale = 27;
+            head.cy = .52f;
+            head.yaw = float(n) * .22f - .3f;
+            head.roll = float(i) * .1f;
+            head.open = float(n) * .3f;
+            head.smile = i ? .8f : 0;
+            head.noise = .02f;
+            head.light = 1 - .15f * float(n);
+            const unsigned size = i < 2 ? side : wide;
+            auto pixels = head.pixels(size, size);
+            for (unsigned y = 0; y < size; ++y)
+                memcpy(f.pixels.data() + ((i < 2 ? wide + i * side : 0) + y) * side * 4, pixels.data() + y * size, size * 4);
+            if (i < 2)
+                f.crops[i] = {side / 2.f, side / 2.f, float(side), 0};
+        }
+        f.crops[1].x = 90; // or both are the same face
+        f.crops[1].side = 128;
+        f.wide = {side * 2.5f, side * 2.5f, float(side) * 2, 0}; // away from the other two
+        auto by_processor = face::cpu_tracker()->read(f);
+        const uint8_t *data = f.pixels.data();
+        obs_enter_graphics();
+        auto cuts = gs_texture_create(side, face::Frame::rows(3), GS_RGBA_UNORM, 1, &data, 0);
+        check(card->run(cuts, f, answer), "it runs");
+        gs_flush();
+        const float *at = nullptr;
+        for (int i = 0; i < 400 && !(at = card->map(answer)); ++i)
+            os_sleep_ms(5);
+        check(at != nullptr, "and answers");
+        if (at) {
+            f.found.assign(at, at + face::Found::all * 4);
+            card->unmap(answer);
+        }
+        gs_texture_destroy(cuts);
+        obs_leave_graphics();
+        f.pixels.clear();
+        auto by_card = face::cpu_tracker()->read(f);
+        light = std::max(light, std::abs(by_card.light - by_processor.light));
+        for (unsigned i = 0; i < 3; ++i) {
+            auto &a = by_processor.faces[i], &b = by_card.faces[i];
+            check(a.serial == b.serial, "the same faces");
+            faces += a.serial > 0;
+            for (unsigned k = 0; a.serial && k < face::points; ++k)
+                worst = std::max(worst, (a.at[k] - b.at[k]).length());
+            auto &c = by_processor.next[i], &d = by_card.next[i];
+            check((c.side > 0) == (d.side > 0), "the same places to look at next");
+            found += c.side > 0;
+            worst = std::max(worst, std::hypot(c.x - d.x, c.y - d.y) + std::abs(c.side - d.side));
+        }
+    }
+    printf("  %u faces and %u places, at most %.4f px and %.4f of light apart\n", faces, found, worst, light);
+    check(faces >= 4 && found >= 1, "there were faces to compare");
+    check(worst < .02f && light < .01f, "the card says what the processor says");
+    obs_enter_graphics();
+    answer.clear();
+    card = nullptr;
+    obs_leave_graphics();
+}
+
 int main(int argc, char **argv)
 {
     std::string part = argc > 1 ? argv[1] : "";
+    // For measuring what the graphics card saves.
+    face::on_card = !getenv("STREAMERZ_FACE_NO_CARD");
     if (part == "latency" && argc >= 3)
         return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic");
     if (part == "bench")
@@ -552,6 +642,8 @@ int main(int argc, char **argv)
         test_looks(argc > 2 ? argv[2] : nullptr);
     else if (part == "life")
         test_life();
+    else if (part == "card")
+        test_card();
     else if (part == "long")
         test_long(argc > 2 ? unsigned(atoi(argv[2])) : 1200);
     else if (part == "previews" && argc > 2)
@@ -562,7 +654,7 @@ int main(int argc, char **argv)
         film(argv[2], one, of);
     }
     else
-        return fprintf(stderr, "looks, life, long, bench or film\n"), 2;
+        return fprintf(stderr, "looks, life, card, long, bench or film\n"), 2;
     close();
     settle();
     check(!alive, "everything ended");

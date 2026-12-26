@@ -43,8 +43,17 @@ struct Frame {
     Crop wide;
     std::array<Crop, limit> crops{};
     std::vector<uint8_t> pixels;
+    // What the graphics card found in them already, when it runs the models. No pixels then.
+    std::vector<float> found;
     static constexpr unsigned rows(unsigned faces) { return wide_size + faces * crop_size; }
     const uint8_t *crop(unsigned i) const { return pixels.data() + size_t(wide_size + i * crop_size) * crop_size * 4; }
+};
+
+// Where the card leaves each thing, in places of four numbers.
+struct Found {
+    static constexpr unsigned presence = (points * 3 + 3) / 4, light = presence + 1, face = light + 1, wide = limit * face,
+                              score16 = wide, score8 = score16 + 256, box16 = score8 + 128, box8 = box16 + 2048,
+                              all = box8 + 1536;
 };
 
 enum Expression { Mouth, Brows, Smile, Blink, WinkLeft, WinkRight, Kiss, Count };
@@ -298,6 +307,21 @@ struct Motion {
                 active |= 1u << i;
     }
 
+    // How fast anything a look sits on moves, in centimetres a second: the head, its turn, the mouth and the eyes.
+    float speed() const
+    {
+        if (!serial)
+            return 0;
+        float most = std::max(drift.length() / pose.scale, spin.length() * 8);
+        for (auto group : {std::array<unsigned, 4>{13, 14, 61, 291}, {159, 145, 386, 374}, {17, 0, 105, 334}}) {
+            float sum = 0;
+            for (auto i : group)
+                sum += std::hypot(skin[i][0].speed, skin[i][1].speed) / 4;
+            most = std::max(most, sum);
+        }
+        return most;
+    }
+
     // Where the head is at a moment after the last result, following its speed for a little while only.
     Pose ahead(float dt) const
     {
@@ -321,13 +345,15 @@ struct Rate {
     unsigned step = 2, good = 0;
     float took = 0; // mean of `wall`: one slow look says little
     unsigned hz() const { return steps[step]; }
-    unsigned target(Quality mode) const
+    // On the graphics card a look costs the processor next to nothing, so it doesn't decide how often.
+    // Automatic looks less often at a face that holds still.
+    unsigned target(Quality mode, bool card = false, bool calm = false) const
     {
         if (mode == Quality::Lightest)
-            return std::min(10u, hz());
+            return card ? 10 : std::min(10u, hz());
         if (mode == Quality::Fastest || mode == Quality::Glued)
             return 60;
-        return hz();
+        return std::min(calm ? 15u : 60u, card ? 30u : hz());
     }
     // `cpu` is the work itself, `wall` what it took with other programs in the way.
     void sample(float cpu, float wall, unsigned threads)
