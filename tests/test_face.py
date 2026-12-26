@@ -48,6 +48,13 @@ class Face(unittest.TestCase):
         for source in (ROOT/'src').glob('*.cpp'):
             self.assertNotRegex(source.read_text(encoding='utf-8'), r'(#include.*face/|streamerz[-_]face|face::)')
 
+    def test_windows_can_find_what_it_uses_of_obs(self):
+        listed = {line.split()[0] for line in (ROOT/'src/obs.def').read_text(encoding='utf-8').splitlines() if line.strip()}
+        # Made in the headers of OBS, or by the module itself.
+        inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set'
+        used = set().union(*(re.findall(r'\b((?:os|gs|obs|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
+        self.assertEqual([name for name in sorted(used - listed) if not re.fullmatch(inline, name)], [])
+
     def test_every_look_is_its_file(self):
         names = {p.stem for p in (ROOT/'face/looks').glob('*.json')}
         self.assertGreaterEqual(len(names), 12)

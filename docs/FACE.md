@@ -109,6 +109,12 @@ scripts/on-card.sh scripts/face-gallery.sh OUT build/face-test
 
 After a change to the art that is meant, copy `OUT/looks.png` to `tests/looks.png`.
 
+Streamerz's gallery has a small picture of each look. After such a change, or with a new look, make them again:
+
+```sh
+scripts/on-card.sh scripts/face-previews.sh ../streamerz/assets/faces build/face-test
+```
+
 ## Licenses
 
 The module is GPL-3.0-or-later, as this project's GPL-2.0-or-later allows, because the models are Apache-2.0. ncnn is

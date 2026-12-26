@@ -194,6 +194,7 @@ obs_volmeter_get_nr_channels
 obs_wait_for_destroy_queue
 obs_weak_source_get_source
 obs_weak_source_release
+os_file_exists
 os_gettime_ns
 os_sleep_ms
 os_utf8_to_wcs_ptr
