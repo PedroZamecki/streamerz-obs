@@ -1,0 +1,5 @@
+{"id": "love", "group": "magic", "magic": [
+  {"what": "heart", "from": "cheek", "mirror": true, "when": "smile", "rate": 9, "size": 2.6, "speed": 13, "spread": 45, "life": 1.8, "fall": -6, "colors": ["#ff3b6b", "#ff7ba0", "#ff5f8f", "#ffb0c6"], "dye": true}
+], "paint": [
+  {"line": [[3.4, -0.9], [6.2, 0.4], [6.8, -1.2], [4.4, -2]], "mirror": true, "color": "#ff6f86", "strength": 0.55, "soft": 2.2}
+]}

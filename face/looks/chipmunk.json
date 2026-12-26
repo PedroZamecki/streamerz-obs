@@ -1,0 +1,6 @@
+{"id": "chipmunk", "group": "shape", "bends": [
+  {"at": "corner", "reach": [5.4, 5.2], "size": 1.45, "move": [1.5, 0], "mirror": true},
+  {"at": "mouth", "reach": [3.4, 2.4], "size": 0.86}
+], "paint": [
+  {"line": [[3.6, -1.6], [6.6, -0.8], [6.8, -3], [4.2, -3.4]], "mirror": true, "color": "#ff7f86", "strength": 0.5, "soft": 2}
+]}

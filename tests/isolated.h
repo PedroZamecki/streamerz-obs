@@ -5,6 +5,9 @@
 #ifndef _WIN32
 #include <obs-nix-platform.h>
 #include <X11/Xlib.h>
+#ifdef STREAMERZ_FACE_TEST
+#include <wayland-client.h>
+#endif
 #endif
 #include <cstdio>
 #include <cstdlib>
@@ -19,18 +22,33 @@ static void check(bool ok, const char *what)
 
 struct Isolated {
 #ifndef _WIN32
-    Display *display;
+    Display *display = nullptr;
+#ifdef STREAMERZ_FACE_TEST
+    wl_display *wayland = nullptr;
+#endif
 #endif
     obs_video_info info{};
 
-    explicit Isolated(uint32_t rate)
+    explicit Isolated(uint32_t rate, uint32_t width = 320, uint32_t height = 180)
     {
 #ifndef _WIN32
-        XInitThreads();
-        display = XOpenDisplay(nullptr);
-        check(display, "X display");
-        obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
-        obs_set_nix_platform_display(display);
+#ifdef STREAMERZ_FACE_TEST
+        // The real graphics card without a screen: scripts/on-card.sh.
+        if (!std::getenv("DISPLAY")) {
+            wayland = wl_display_connect(nullptr);
+            check(wayland, "Wayland display");
+            obs_set_nix_platform(OBS_NIX_PLATFORM_WAYLAND);
+            obs_set_nix_platform_display(wayland);
+        }
+        if (!wayland)
+#endif
+        {
+            XInitThreads();
+            display = XOpenDisplay(nullptr);
+            check(display, "X display");
+            obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
+            obs_set_nix_platform_display(display);
+        }
 #endif
         check(obs_startup("en-US", nullptr, nullptr), "libobs");
 #ifdef _WIN32
@@ -40,8 +58,8 @@ struct Isolated {
 #endif
         info.fps_num = rate;
         info.fps_den = 1;
-        info.base_width = info.output_width = 320;
-        info.base_height = info.output_height = 180;
+        info.base_width = info.output_width = width;
+        info.base_height = info.output_height = height;
         info.output_format = VIDEO_FORMAT_RGBA;
         check(obs_reset_video(&info) == OBS_VIDEO_SUCCESS, "libobs graphics");
     }
@@ -50,7 +68,12 @@ struct Isolated {
         obs_wait_for_destroy_queue();
         obs_shutdown();
 #ifndef _WIN32
-        XCloseDisplay(display);
+        if (display)
+            XCloseDisplay(display);
+#ifdef STREAMERZ_FACE_TEST
+        if (wayland)
+            wl_display_disconnect(wayland);
+#endif
 #endif
     }
 

@@ -1,0 +1,21 @@
+{
+  "id": "butterfly", "group": "paint",
+  "paint": [
+    {"mode": "cover", "line": [[0.5, 2.6], [1.6, 4.8], [4, 7], [7.6, 7.4], [9.6, 5.6], [8.8, 3], [6.2, 2.2], [3, 1.7]], "mirror": true, "color": "#1a1030", "soft": 0.18, "strength": 0.96},
+    {"mode": "cover", "line": [[0.6, 1.9], [3.2, 1.3], [6.2, 1.6], [7.8, 0.2], [7.2, -2.6], [5, -3.2], [3, -1.4], [1.3, 0.6]], "mirror": true, "color": "#1a1030", "soft": 0.18, "strength": 0.96},
+    {"mode": "cover", "line": [[1.6, 3.6], [2.4, 4.8], [4.3, 6.4], [7.2, 6.8], [8.8, 5.4], [8.1, 3.6], [5.9, 3.7], [4.4, 4.2], [2.8, 4]], "mirror": true, "color": "#2f7bff", "soft": 0.5, "dye": true},
+    {"mode": "cover", "line": [[4.4, 5], [5.4, 6], [7.2, 6.3], [8.2, 5.2], [7.4, 4.2], [5.6, 4.3]], "mirror": true, "color": "#7fe3ff", "soft": 1},
+    {"mode": "cover", "line": [[2.4, 0.7], [4.2, 0.9], [6.2, 1], [7, -0.2], [6.5, -2.1], [5.1, -2.5], [3.5, -1]], "mirror": true, "color": "#a04bff", "soft": 0.5, "dye": true},
+    {"mode": "cover", "line": [[4.4, -0.1], [5.9, 0.1], [6.2, -1], [5.3, -1.8]], "mirror": true, "color": "#ffa6f0", "soft": 0.9},
+    {"mode": "cover", "line": [[6, 6.9], [6.01, 6.9]], "closed": false, "width": 0.34, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[7.4, 7], [7.41, 7]], "closed": false, "width": 0.4, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[8.6, 6.35], [8.61, 6.35]], "closed": false, "width": 0.4, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[9.05, 5.2], [9.06, 5.2]], "closed": false, "width": 0.34, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[7.35, -0.3], [7.36, -0.3]], "closed": false, "width": 0.32, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[7.05, -1.6], [7.06, -1.6]], "closed": false, "width": 0.32, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[6.1, -2.75], [6.11, -2.75]], "closed": false, "width": 0.28, "mirror": true, "color": "#ffffff", "soft": 0.1},
+    {"mode": "cover", "line": [[0, 4.2], [0, 2], [0, -0.4]], "closed": false, "width": 0.7, "taper": true, "color": "#1a1030", "soft": 0.12},
+    {"mode": "cover", "line": [[0.1, 4], [0.8, 5.8], [1.9, 6.9]], "closed": false, "width": 0.2, "mirror": true, "color": "#1a1030", "soft": 0.1},
+    {"on": "lips", "color": "#a04bff", "strength": 0.7, "soft": 0.2, "dye": true}
+  ]
+}

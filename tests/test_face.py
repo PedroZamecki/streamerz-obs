@@ -1,27 +1,51 @@
-"""Privacy and separation invariants for the optional camera filter."""
+"""What the camera filter may never do, read from its source."""
+import json
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
+CODE = [p for p in (ROOT/'face').iterdir() if p.suffix in ('.h', '.cpp')]
 
 
-class FaceBoundary(unittest.TestCase):
-    def test_production_never_includes_the_fixture_or_saves_a_picture(self):
-        for source in (ROOT / "face").iterdir():
-            text = source.read_text()
-            self.assertNotRegex(text, r'(#include.*(tests/|head.h)|fixture::|class Script|struct Script)')
-            self.assertNotRegex(text, r'\b(fopen|fwrite|ofstream|CreateFile|sendto|connect|socket|obs_source_save)\b')
-            self.assertNotIn('obs_data_save', text)
+class Face(unittest.TestCase):
+    def test_nothing_is_saved_or_sent(self):
+        for source in CODE:
+            text = source.read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'(#include.*(tests/|head\.h|stage\.h)|fixture::|struct Script)', source.name)
+            self.assertNotRegex(text, r'\b(fopen|fwrite|fstream|ofstream|CreateFile\w*|WriteFile|send|sendto|connect|socket|'
+                                      r'WinHttp\w*|curl\w*|obs_data_save\w*|obs_source_update|obs_source_save|os_quick_write\w*)\b', source.name)
 
-    def test_only_the_source_name_and_requested_edge_leave_the_filter(self):
-        text = (ROOT / "face/filter.cpp").read_text()
+    def test_only_the_camera_and_a_word_leave_the_filter(self):
+        text = (ROOT/'face/filter.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
-        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(out, "(\w+)"', text)),
-                         {'state', 'preset', 'workerUs', 'rate'})
-        self.assertIn('fire &= chosen.events', text)
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
+                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'faces'})
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'group'})
+        self.assertIn('fire &= events', text)
 
-    def test_existing_plugin_never_uses_tracking(self):
-        for source in (ROOT / "src").glob('*.cpp'):
-            self.assertNotRegex(source.read_text(), r'(#include.*face/|streamerz[-_]face|face::)')
+    def test_no_one_is_recognised(self):
+        kept = (ROOT/'scripts/face_model.py').read_text(encoding='utf-8')
+        self.assertEqual(set(re.findall(r"'(face_\w+?)(?:\.tflite)?'", kept)), {'face_detector', 'face_landmarks_detector', 'face_blendshapes'})
+        for source in CODE:
+            self.assertNotRegex(source.read_text(encoding='utf-8').lower(), r'\b(identity|identify|embedding|gender|ethnic\w*|years old)\b')
+
+    def test_the_ordinary_plugin_knows_nothing_of_it(self):
+        for source in (ROOT/'src').glob('*.cpp'):
+            self.assertNotRegex(source.read_text(encoding='utf-8'), r'(#include.*face/|streamerz[-_]face|face::)')
+
+    def test_every_look_is_its_file(self):
+        names = {p.stem for p in (ROOT/'face/looks').glob('*.json')}
+        self.assertGreaterEqual(len(names), 12)
+        for path in (ROOT/'face/looks').glob('*.json'):
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['id'], path.stem)
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, '-P', ROOT/'scripts/face_looks.py', folder], check=True)
+            made = (Path(folder)/'looks.h').read_text(encoding='utf-8')
+            self.assertEqual(set(re.findall(r'^\{"(\w+)"', made, re.M)), names)
+            # MSVC refuses longer texts.
+            for text in re.findall(r'R"look\((.*?)\)look"', made+(Path(folder)/'effect.h').read_text(encoding='utf-8'), re.S):
+                self.assertLess(len(text), 16000)

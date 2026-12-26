@@ -1,0 +1,4 @@
+{"id": "wink", "group": "magic", "magic": [
+  {"what": "star", "from": "eye", "when": "wink_left", "rate": 18, "size": 2, "speed": 20, "spread": 70, "angle": 35, "life": 1, "fall": 30, "colors": ["#ffd34d", "#ffec9e", "#ffffff"], "dye": true},
+  {"what": "star", "from": 145, "when": "wink_right", "rate": 18, "size": 2, "speed": 20, "spread": 70, "angle": -35, "life": 1, "fall": 30, "colors": ["#ffd34d", "#ffec9e", "#ffffff"], "dye": true}
+]}

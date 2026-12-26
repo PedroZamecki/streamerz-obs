@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "scene.h"
 #include "worker.h"
-#include <obs-module.h>
 #ifdef _WIN32
 #include <d3d11.h>
 #else
@@ -61,44 +61,14 @@ struct Fence {
 #endif
 };
 
-inline void sprite(gs_texture_t *texture, unsigned w, unsigned h)
-{
-    auto effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), texture);
-    while (gs_effect_loop(effect, "Draw"))
-        gs_draw_sprite(texture, 0, w, h);
-}
-
-inline gs_texture_t *render(gs_texrender_t *&buffer, unsigned w, unsigned h, obs_source_t *filter,
-                            gs_texture_t *texture)
-{
-    if (!buffer)
-        buffer = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-    if (!buffer)
-        return nullptr;
-    gs_texrender_reset(buffer);
-    if (!gs_texrender_begin_with_color_space(buffer, w, h, GS_CS_SRGB))
-        return nullptr;
-    gs_blend_state_push();
-    gs_reset_blend_state();
-    vec4 blank{};
-    gs_clear(GS_CLEAR_COLOR, &blank, 0, 0);
-    gs_ortho(0, float(w), 0, float(h), -100, 100);
-    if (texture)
-        sprite(texture, w, h);
-    else
-        obs_source_skip_video_filter(filter);
-    gs_blend_state_pop();
-    gs_texrender_end(buffer);
-    return gs_texrender_get_texture(buffer);
-}
-
 struct Capture {
-    gs_texrender_t *full = nullptr, *small = nullptr;
+    gs_texrender_t *small = nullptr;
     gs_stagesurf_t *stage = nullptr;
     Fence fence;
-    uint64_t staged = 0, next = 0, videoFrame = 0;
-    // Drop native queries on device loss. OBS rebuilds its own resources.
+    Frame about;
+    unsigned looks = 0, rows = 0;
+    uint64_t staged = 0, next = 0;
+    // On a lost device only the queries are ours to drop. OBS makes its own things again.
     void lost()
     {
         fence.clear();
@@ -108,28 +78,71 @@ struct Capture {
     {
         fence.clear();
         gs_stagesurface_destroy(stage);
-        gs_texrender_destroy(full);
         gs_texrender_destroy(small);
         *this = {};
     }
-    bool shrink(gs_texture_t *texture, uint64_t now, unsigned rate)
+    // Asks the card for the places to look at. Its answer is read some picture later.
+    bool take(Scene &scene, gs_texture_t *image, unsigned w, unsigned h, uint64_t now, const Result &last, unsigned faces, bool expressions)
     {
+        about = {};
+        about.time = now;
+        about.w = w;
+        about.h = h;
+        about.faces = faces;
+        about.expressions = expressions;
+        bool missing = false, any = false;
+        for (unsigned i = 0; i < faces; ++i) {
+            auto &m = last.tracks[i];
+            if (m.serial && now - m.time < 500000000) {
+                std::array<Point, points> at;
+                auto pose = m.head(now);
+                for (unsigned k = 0; k < points; ++k)
+                    at[k] = pose.at(m.on(k));
+                about.crops[i] = region(at);
+            } else {
+                about.crops[i] = now - last.time < 500000000 ? last.next[i] : Crop{};
+            }
+            missing |= !(about.crops[i].side > 0);
+            any |= about.crops[i].side > 0;
+        }
+        // With a face in view, a look for one more only now and then.
+        if (missing && (!any || looks % 8 == 0))
+            about.wide = search(w, h, any ? looks / 8 : looks);
+        ++looks;
+        if (stage && rows != Frame::rows(faces)) {
+            gs_stagesurface_destroy(stage);
+            stage = nullptr;
+        }
+        rows = Frame::rows(faces);
         if (!stage)
-            stage = gs_stagesurface_create(width, height, GS_RGBA);
-        auto image = render(small, width, height, nullptr, texture);
-        if (!stage || !image)
+            stage = gs_stagesurface_create(crop_size, rows, GS_RGBA);
+        if (!small)
+            small = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        if (!stage || !small)
             return false;
-        gs_stage_texture(stage, image);
+        gs_texrender_reset(small);
+        if (!gs_texrender_begin_with_color_space(small, crop_size, rows, GS_CS_SRGB))
+            return false;
+        gs_blend_state_push();
+        gs_enable_blending(false);
+        gs_ortho(0, crop_size, 0, float(rows), -100, 100);
+        const bool cut = scene.cut(image, w, h, about.wide, about.crops, faces);
+        gs_blend_state_pop();
+        gs_texrender_end(small);
+        if (!cut)
+            return false;
+        gs_stage_texture(stage, gs_texrender_get_texture(small));
         if (!fence.insert())
             return false;
-        videoFrame = obs_get_video_frame_time();
         staged = now;
-        next = now + 1000000000 / rate;
+        // Nobody there: a slower look is enough.
+        // A little early, so that a picture that comes a moment sooner isn't left out.
+        next = now + 900000000 / (any ? last.hz : std::min(last.hz, 10u));
         return true;
     }
-    bool poll(Worker &worker, uint64_t now, unsigned faces)
+    bool poll(Worker &worker, uint64_t now)
     {
-        if (!staged || now == staged || (videoFrame && videoFrame == obs_get_video_frame_time()))
+        if (!staged || now == staged)
             return true;
         if (!fence.ready())
             return now - staged < 500000000;
@@ -138,7 +151,7 @@ struct Capture {
         if (!gs_stagesurface_map(stage, &pixels, &stride))
             return false;
         if (now - staged < 250000000)
-            worker.offer(pixels, stride, faces, staged);
+            worker.offer(pixels, stride, about);
         gs_stagesurface_unmap(stage);
         staged = 0;
         return true;

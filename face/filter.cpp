@@ -1,146 +1,185 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "capture.h"
-#ifdef STREAMERZ_TRACKER
 #include "inference.h"
-#endif
-#include "picture.h"
+#include "looks.h"
 #include <obs-websocket-api.h>
 #include <util/platform.h>
-#include <cstring>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 OBS_DECLARE_MODULE()
 
 namespace face
 {
 constexpr char id[] = "streamerz_face", title[] = "Streamerz face filters";
+constexpr unsigned found_event = Count, lost_event = Count + 1, events_all = (1u << (Count + 2)) - 1, most_layers = 12;
 static obs_websocket_vendor vendor;
-// A build without a runner must never guess, or even sample a camera.
-#ifdef STREAMERZ_TRACKER
 static Factory factory = cpu_tracker;
-#else
-static Factory factory = nullptr;
-#endif
-
-struct Choice {
-    Options options;
-    Weak picture;
-    unsigned point = 1;
-    std::string name;
-    uint64_t end = 0;
-    unsigned events = 0;
+// Tests move the time by hand.
+static uint64_t (*clock_ns)() = os_gettime_ns;
+// All that ever leaves about a face: which camera, and one word.
+static void (*emit)(const char *source, const char *what) = [](const char *source, const char *what) {
+    if (!vendor)
+        return;
+    auto event = obs_data_create();
+    obs_data_set_string(event, "source", source);
+    obs_websocket_vendor_emit_event(vendor, what, event);
+    obs_data_release(event);
 };
 
-static bool configure(obs_data_t *in, Choice &choice)
+// What was asked for. Read by the graphics thread when it can, never waited for.
+struct Wanted {
+    std::vector<Layer> layers;
+    unsigned faces = 1, events = 0;
+};
+struct Told {
+    std::atomic<unsigned> costUs{0}, hz{0}, faces{0};
+    std::atomic<bool> retrying{false};
+};
+
+inline void sprite(gs_texture_t *texture, unsigned w, unsigned h)
 {
-    auto &o = choice.options;
-    auto number = [&](const char *key, long long def) {
-        return obs_data_has_user_value(in, key) ? obs_data_get_int(in, key) : def;
-    };
-    auto size = number("size", 100), x = number("x", 0), y = number("y", 0), angle = number("angle", 0),
-         opacity = number("opacity", 100), tint = number("tint", 0xffffff), faces = number("faces", 1),
-         seconds = number("seconds", 0), events = number("events", 0);
-    if (size < 10 || size > 300 || x < -200 || x > 200 || y < -200 || y > 200 || angle < -180 || angle > 180 ||
-        opacity < 0 || opacity > 100 || tint < 0 || tint > 0xffffff || faces < 1 || faces > limit || seconds < 0 ||
-        seconds > 3600 || events < 0 || events > 63)
-        return false;
-    o.size = float(size) / 100;
-    o.x = float(x) / 100;
-    o.y = float(y) / 100;
-    o.angle = float(angle);
-    o.opacity = float(opacity) / 100;
-    o.tint = unsigned(tint);
-    o.faces = unsigned(faces);
-    choice.events = unsigned(events);
-    choice.end = seconds ? os_gettime_ns() + uint64_t(seconds) * 1000000000 : 0;
-    choice.name = obs_data_get_string(in, "preset");
-    if (choice.name == "picture") {
-        auto point = number("point", 1);
-        if (point < 0 || point >= 478)
-            return false;
-        choice.point = unsigned(point);
-        choice.picture = image_source(obs_data_get_string(in, "picture"));
-        return bool(choice.picture);
-    }
-    if (choice.name.empty() || choice.name.size() > 128)
-        return false;
-    const auto gallery = parse(artwork);
-    std::istringstream list(choice.name);
-    std::string key;
-    while (std::getline(list, key, ',')) {
-        size_t before = o.layers.size();
-        for (const auto &l : gallery)
-            if (l.id == key) {
-                o.layers.push_back(l);
-                o.warp |= l.shape == "warp";
-            }
-        if (o.layers.size() == before || o.layers.size() > 64)
-            return false;
-    }
-    return !o.layers.empty() && choice.name.back() != ',';
+    auto effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), texture);
+    while (gs_effect_loop(effect, "Draw"))
+        gs_draw_sprite(texture, 0, w, h);
+}
+template <typename Draw> gs_texture_t *render(gs_texrender_t *&buffer, unsigned w, unsigned h, Draw &&draw)
+{
+    if (!buffer)
+        buffer = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+    if (!buffer)
+        return nullptr;
+    gs_texrender_reset(buffer);
+    if (!gs_texrender_begin_with_color_space(buffer, w, h, GS_CS_SRGB))
+        return nullptr;
+    vec4 blank{};
+    gs_clear(GS_CLEAR_COLOR, &blank, 0, 0);
+    gs_ortho(0, float(w), 0, float(h), -100, 100);
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+    draw();
+    gs_blend_state_pop();
+    gs_texrender_end(buffer);
+    return gs_texrender_get_texture(buffer);
+}
+
+static void end(void *worker)
+{
+    delete static_cast<Worker *>(worker);
+#ifdef __GLIBC__
+    // The models go with it: give their memory back to the system too.
+    malloc_trim(0);
+#endif
 }
 
 struct Filter {
     obs_source_t *self;
     std::mutex lock;
-    Choice chosen;
+    Wanted wanted;
+    bool fresh = false;
+    Told told;
+
+    // Only for the graphics thread from here.
+    std::vector<Layer> layers;
+    unsigned faces = 1, events = 0;
     std::unique_ptr<Worker> worker;
     Result result;
     Capture capture;
-    Picture picture;
+    Scene scene;
+    gs_texrender_t *full = nullptr, *colored = nullptr;
+    std::array<Shown, limit> shown{};
+    std::map<std::string, Fade> tones;
     unsigned w = 0, h = 0, active = 0;
+    float light = .5f;
     uint64_t retry = 0, delay = 0, last = 0;
     explicit Filter(obs_source_t *s) : self(s) {}
 #ifdef _WIN32
     bool watching = false;
     void watch_device()
     {
-        if (!watching) {
-            gs_device_loss callbacks{};
-            callbacks.device_loss_release = [](void *data) { static_cast<Filter *>(data)->capture.lost(); };
-            callbacks.device_loss_rebuild = [](void *, void *) {};
-            callbacks.data = this;
-            gs_register_loss_callbacks(&callbacks);
-            watching = true;
-        }
+        if (watching)
+            return;
+        gs_device_loss callbacks{};
+        callbacks.device_loss_release = [](void *data) { static_cast<Filter *>(data)->capture.lost(); };
+        callbacks.device_loss_rebuild = [](void *, void *) {};
+        callbacks.data = this;
+        gs_register_loss_callbacks(&callbacks);
+        watching = true;
     }
 #endif
 
     void stop()
     {
 #ifdef _WIN32
-        if (watching) {
+        if (watching)
             gs_unregister_loss_callbacks(this);
-            watching = false;
-        }
+        watching = false;
 #endif
-        if (worker) {
-            // Joining belongs on the destruction queue, even on hide and resize.
-            obs_queue_task(OBS_TASK_DESTROY, [](void *p) { delete static_cast<Worker *>(p); }, worker.release(), false);
-            result = {};
-            active = 0;
-        }
-        if (picture.buffer || picture.effect)
-            picture.clear();
-        if (capture.full || capture.small || capture.stage)
-            capture.clear();
+        if (worker)
+            // Its end may take the rest of a look: that is waited for on OBS's thread for it, never here.
+            obs_queue_task(OBS_TASK_DESTROY, end, worker.release(), false);
+        result = {};
+        active = 0;
+        shown = {};
+        capture.clear();
+        scene.clear();
+        gs_texrender_destroy(full);
+        gs_texrender_destroy(colored);
+        full = colored = nullptr;
+        told.costUs = told.hz = told.faces = 0;
     }
     void fail(uint64_t now)
     {
         stop();
         delay = delay ? std::min<uint64_t>(delay * 2, 60000000000) : 1000000000;
         retry = now + delay;
+        told.retrying = true;
     }
+
+    // Takes over what was asked for. What was taken off leaves softly.
+    void sync(uint64_t now)
+    {
+        if (std::unique_lock guard(lock, std::try_to_lock); guard && fresh) {
+            fresh = false;
+            auto next = wanted.layers;
+            for (auto &l : layers)
+                if (std::none_of(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; })) {
+                    next.push_back(l);
+                    next.back().left = l.left ? l.left : now;
+                }
+            layers = std::move(next);
+            faces = wanted.faces;
+            events = wanted.events;
+            retry = delay = 0;
+            told.retrying = false;
+        }
+        for (auto &l : layers)
+            if (!l.left && l.end && now >= l.end)
+                l.left = now;
+        layers.erase(std::remove_if(layers.begin(), layers.end(), [&](auto &l) { return l.left && now - l.left > 300000000; }), layers.end());
+    }
+    bool tracks() const
+    {
+        bool any = events != 0;
+        for (auto &l : layers)
+            any |= follows(*l.look) || l.picture;
+        return any;
+    }
+    static bool follows(const Look &l)
+    {
+        return l.reach > 0 || !l.bends.empty() || !l.magic.empty() || l.when >= 0 ||
+               std::any_of(l.paint.begin(), l.paint.end(), [](auto &c) { return !c.rgba.empty(); });
+    }
+
     void tick()
     {
-        std::unique_lock guard(lock, std::try_to_lock);
-        if (!guard)
-            return;
-        auto now = os_gettime_ns();
-        if (chosen.end && now >= chosen.end)
-            chosen = {};
+        auto now = clock_ns();
+        sync(now);
         auto parent = obs_filter_get_parent(self);
-        if (worker && (chosen.name.empty() || !obs_source_enabled(self) || !parent || !obs_source_showing(parent) ||
-                       now > last + 500000000)) {
+        if ((worker || full) && ((layers.empty() && !events) || !obs_source_enabled(self) || !parent || !obs_source_showing(parent) ||
+                                 now > last + 500000000)) {
             obs_enter_graphics();
             stop();
             obs_leave_graphics();
@@ -150,29 +189,63 @@ struct Filter {
     void edges(unsigned next)
     {
         auto fire = next & ~active;
-        if (active & 16 && !(next & 16))
-            fire |= 32;
+        if (active >> found_event & 1 && !(next >> found_event & 1))
+            fire |= 1u << lost_event;
         active = next;
-        fire &= chosen.events;
-        if (!vendor || !fire)
-            return;
-        for (unsigned i = 0; i < Count + 2; ++i) {
-            if (!(fire & (1u << i)))
+        fire &= events;
+        auto parent = obs_source_get_name(obs_filter_get_parent(self));
+        for (unsigned i = 0; fire && i < Count + 2; ++i)
+            if (fire >> i & 1)
+                emit(parent, i < Count ? names[i] : i == found_event ? "found" : "lost");
+    }
+
+    // Brings each face to this moment, and lets what sways on it follow behind.
+    unsigned move(uint64_t now, float dt)
+    {
+        unsigned seen = 0, count = 0;
+        for (unsigned i = 0; i < limit; ++i) {
+            auto &m = result.tracks[i];
+            auto &f = shown[i];
+            const bool here = i < faces && m.serial && now - m.time < 300000000;
+            f.here.step(here, dt, here ? .12f : .18f);
+            f.active = here ? m.active : 0;
+            if (!here) {
+                f.serial = 0;
                 continue;
-            auto event = obs_data_create();
-            obs_data_set_string(event, "source", obs_source_get_name(obs_filter_get_parent(self)));
-            obs_websocket_vendor_emit_event(vendor, i < Count ? names[i] : i == Count ? "found" : "lost", event);
-            obs_data_release(event);
+            }
+            seen |= 1u << found_event | m.active;
+            ++count;
+            f.pose = m.head(now);
+            for (unsigned k = 0; k < points; ++k)
+                f.on[k] = m.on(k);
+            f.width = std::clamp((f.on[356] - f.on[127]).length() / (canonical(356) - canonical(127)).length(), .9f, 1.12f);
+            auto top = f.pose.at({0, 10, 0});
+            if (f.serial != m.serial) {
+                f.serial = m.serial;
+                f.last = top;
+                f.swing = f.speed = {};
+            }
+            // A soft spring between the head and what hangs on it.
+            auto moved = (top - f.last) * (1 / f.pose.scale);
+            f.last = top;
+            f.swing = f.swing - Point{moved.x, -moved.y, moved.z};
+            for (int k = 0; k < 4; ++k) {
+                f.speed = f.speed + (f.swing * -190.f - f.speed * 13.f) * (dt / 4);
+                f.swing = f.swing + f.speed * (dt / 4);
+            }
+            if (f.swing.length() > 2.5f)
+                f.swing = f.swing * (2.5f / f.swing.length());
         }
+        told.faces = count;
+        return seen;
     }
 
     void draw()
     {
-        std::unique_lock guard(lock, std::try_to_lock);
-        auto now = os_gettime_ns();
+        auto now = clock_ns();
         auto target = obs_filter_get_target(self), parent = obs_filter_get_parent(self);
-        if (!guard || !factory || chosen.name.empty() || !target || !parent || !obs_source_showing(parent) ||
-            now < retry || (chosen.end && now >= chosen.end))
+        const bool follow = tracks();
+        if ((layers.empty() && !follow) || !target || !parent || !obs_source_showing(parent) || now < retry)
             return obs_source_skip_video_filter(self);
         auto tw = obs_source_get_width(target), th = obs_source_get_height(target);
         if (w != tw || h != th) {
@@ -182,75 +255,159 @@ struct Filter {
         }
         if (!w || !h)
             return obs_source_skip_video_filter(self);
-        last = now;
-        if (!worker) {
-            try {
-                worker = std::make_unique<Worker>(factory);
-            } catch (...) {
+        // A source shown twice is drawn twice in a frame; time passes once.
+        float dt = last && now > last ? std::min(float(now - last) * 1e-9f, .1f) : 0;
+        if (dt > 0 && dt < .002f)
+            dt = 0;
+        else
+            last = now;
+        bool sample = false;
+        if (follow) {
+            if (!worker) {
+                try {
+                    worker = std::make_unique<Worker>(factory);
+                } catch (...) {
+                    fail(now);
+                    return obs_source_skip_video_filter(self);
+                }
+            }
+#ifdef _WIN32
+            watch_device();
+#endif
+            const bool idle = worker->read(result);
+            if (result.failed || !capture.poll(*worker, now)) {
                 fail(now);
                 return obs_source_skip_video_filter(self);
             }
+            sample = idle && !capture.staged && now >= capture.next;
+            if (result.time) {
+                retry = delay = 0;
+                told.retrying = false;
+                told.costUs = result.costUs;
+                told.hz = result.hz;
+            }
         }
-#ifdef _WIN32
-        watch_device();
-#endif
-        auto &o = chosen.options;
-        const bool available = worker->read(result);
-        if (result.failed || !capture.poll(*worker, now, o.faces)) {
+        light += ((result.light > 0 ? result.light : .5f) - light) * std::min(1.f, dt * 3);
+        edges(move(now, dt));
+        Tone tone;
+        bool there = false;
+        for (auto &f : shown)
+            there |= f.here.value > 0;
+        for (auto &l : layers) {
+            if (!l.look->tone)
+                continue;
+            auto &fade = tones[l.key];
+            fade.step(!l.left && (l.look->when < 0 || (active >> l.look->when & 1)), dt, .25f);
+            float k = fade.soft() * l.options.opacity;
+            auto &t = l.look->tone;
+            tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
+        }
+        if (!sample && !there && !tone)
+            return obs_source_skip_video_filter(self);
+        auto image = render(full, w, h, [&] { obs_source_skip_video_filter(self); });
+        bool expressions = (events & ((1u << Count) - 1)) != 0;
+        for (auto &l : layers)
+            expressions |= l.look->expressions();
+        if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions))) {
             fail(now);
             return obs_source_skip_video_filter(self);
         }
-        unsigned visible = 0;
-        if (result.time && now - result.time <= 300000000) {
-            retry = delay = 0;
-            for (unsigned i = 0; i < o.faces; ++i)
-                if (result.tracks[i].smooth.serial)
-                    visible |= 16 | result.tracks[i].smooth.active;
-        }
-        edges(visible);
-        bool sample = available && !capture.staged && now >= capture.next;
-        gs_texture_t *image = nullptr;
-        if (sample || (visible && o.warp)) {
-            image = render(capture.full, w, h, self, nullptr);
-            if (!image || (sample && !capture.shrink(image, now, result.hz))) {
+        if (tone) {
+            auto raw = image;
+            image = render(colored, w, h, [&] { scene.toned(raw, tone); });
+            if (!image) {
                 fail(now);
                 return obs_source_skip_video_filter(self);
             }
-            sprite(image, w, h);
-        } else {
-            obs_source_skip_video_filter(self);
         }
-        if (!visible)
-            return;
-        if (chosen.picture) {
-            if (picture.load(chosen.picture)) {
-                for (unsigned i = 0; i < o.faces; ++i)
-                    if (result.tracks[i].smooth.serial)
-                        picture.draw({result.tracks[i], now, float(w), float(h)}, o, chosen.point);
-            }
-            return;
-        }
-        gs_blend_state_push();
-        for (bool warp : {true, false}) {
-            if (warp && !o.warp)
-                continue;
-            if (!warp)
-                gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-            Batch batch(warp ? image : nullptr);
-            for (unsigned i = 0; i < o.faces; ++i) {
-                auto &m = result.tracks[i];
-                if (m.smooth.serial)
-                    for (auto &l : o.layers)
-                        if (warp == (l.shape == "warp"))
-                            Draw{m, now, float(w), float(h)}.layer(batch, l, o);
-            }
-        }
-        gs_blend_state_pop();
+        if (there)
+            scene.update(layers, shown, dt);
+        sprite(image, w, h);
+        if (there)
+            scene.draw(image, float(w), float(h), shown, layers, light);
     }
 };
 
+static bool number(obs_data_t *in, const char *key, long long def, long long low, long long high, long long &out)
+{
+    out = obs_data_has_user_value(in, key) ? obs_data_get_int(in, key) : def;
+    return out >= low && out <= high;
+}
+
+static const std::vector<std::pair<std::string, std::string>> &gallery()
+{
+    static const auto all = [] {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (auto &[name, text] : looks)
+            out.emplace_back(name, text);
+        return out;
+    }();
+    return all;
+}
+
+// Checks a whole layer before anything changes. The reason is for the person who wrote the look.
+static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
+{
+    long long size, x, y, angle, opacity, color, seconds;
+    if (!number(in, "size", 100, 10, 300, size) || !number(in, "x", 0, -200, 200, x) || !number(in, "y", 0, -200, 200, y) ||
+        !number(in, "angle", 0, -180, 180, angle) || !number(in, "opacity", 100, 0, 100, opacity) ||
+        !number(in, "color", -1, -1, 0xffffff, color) || !number(in, "seconds", 0, 0, 3600, seconds)) {
+        why = "a number is out of bounds";
+        return false;
+    }
+    layer.options = {float(size) / 100, float(x) / 100, float(y) / -100, float(angle), float(opacity) / 100,
+                     color < 0 ? -1 : int(color >> 16 | (color & 0xff00) | (color & 255) << 16)};
+    layer.end = seconds ? clock_ns() + uint64_t(seconds) * 1000000000 : 0;
+    std::string look = obs_data_get_string(in, "look"), art = obs_data_get_string(in, "art"), picture = obs_data_get_string(in, "picture");
+    layer.key = obs_data_get_string(in, "key");
+    if (look.empty() + art.empty() + picture.empty() != 2 || layer.key.size() > 64 || art.size() > 65536) {
+        why = "give one of look, art or picture";
+        return false;
+    }
+    if (layer.key.empty())
+        layer.key = !look.empty() ? look : !art.empty() ? "art" : "picture";
+    try {
+        if (!picture.empty()) {
+            auto source = obs_get_source_by_name(picture.c_str());
+            if (source && !strcmp(obs_source_get_unversioned_id(source), "image_source"))
+                layer.picture.reset(obs_source_get_weak_source(source), obs_weak_source_release);
+            obs_source_release(source);
+            if (!layer.picture) {
+                why = "no image source has that name";
+                return false;
+            }
+            auto plain = std::make_shared<Look>();
+            Json place;
+            std::string on = obs_data_get_string(in, "on");
+            if (!on.empty()) {
+                place.kind = Json::Text;
+                place.text = on;
+            }
+            plain->on = Anchor::read(place, "nose");
+            layer.look = plain;
+            return true;
+        }
+        if (!look.empty()) {
+            for (auto &[name, text] : gallery())
+                if (name == look)
+                    art = text;
+            if (art.empty()) {
+                why = "there is no such look";
+                return false;
+            }
+        }
+        layer.look = std::make_shared<Look>(read_look(Json::parse(art), layer.options.dye));
+        return true;
+    } catch (const std::exception &e) {
+        why = e.what();
+        return false;
+    }
+}
+
 struct Request {
-    Choice *choice;
+    std::string op, key;
+    std::vector<Layer> layers;
+    int faces = 0, events = -1;
     obs_data_t *out;
 };
 
@@ -260,57 +417,136 @@ static void control(void *data, calldata_t *params)
     auto request = static_cast<Request *>(calldata_ptr(params, "request"));
     if (!request)
         return;
-    auto out = request->out;
-    std::unique_lock guard(f.lock, std::try_to_lock);
-    if (!guard)
-        return obs_data_set_string(out, "state", "busy");
-    if (request->choice) {
-        f.chosen = std::move(*request->choice);
-        f.retry = f.delay = 0;
+    std::lock_guard guard(f.lock);
+    auto &all = f.wanted.layers;
+    auto now = clock_ns();
+    all.erase(std::remove_if(all.begin(), all.end(), [&](auto &l) { return l.end && now >= l.end; }), all.end());
+    auto next = request->op == "set" ? request->layers : all;
+    if (request->op == "add")
+        for (auto &l : request->layers) {
+            auto old = std::find_if(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; });
+            if (old == next.end())
+                next.push_back(l);
+            else
+                *old = l;
+        }
+    if (request->op == "remove")
+        next.erase(std::remove_if(next.begin(), next.end(), [&](auto &l) { return l.key == request->key; }), next.end());
+    if (next.size() > most_layers) {
+        obs_data_set_string(request->out, "state", "invalid");
+        obs_data_set_string(request->out, "why", "too many looks at once");
+        return;
     }
-    obs_data_set_string(out, "state", f.retry ? "retrying" : "ready");
-    obs_data_set_string(out, "preset", f.chosen.name.c_str());
-    obs_data_set_int(out, "workerUs", f.result.costUs);
-    obs_data_set_int(out, "rate", f.result.time ? f.result.hz : 0);
+    if (request->op != "status") {
+        all = next;
+        if (request->faces)
+            f.wanted.faces = unsigned(request->faces);
+        if (request->events >= 0)
+            f.wanted.events = unsigned(request->events);
+        f.fresh = true;
+    }
+    auto list = obs_data_array_create();
+    for (auto &l : all) {
+        auto item = obs_data_create();
+        obs_data_set_string(item, "key", l.key.c_str());
+        obs_data_set_int(item, "left", l.end ? (long long)((l.end - now + 999999999) / 1000000000) : 0);
+        obs_data_array_push_back(list, item);
+        obs_data_release(item);
+    }
+    obs_data_set_array(request->out, "layers", list);
+    obs_data_array_release(list);
+    obs_data_set_string(request->out, "state", f.told.retrying ? "retrying" : "ready");
+    obs_data_set_int(request->out, "workerUs", f.told.costUs);
+    obs_data_set_int(request->out, "rate", f.told.hz);
+    obs_data_set_int(request->out, "faces", f.told.faces);
+}
+
+static bool camera(obs_source_t *source)
+{
+    auto kind = source ? obs_source_get_unversioned_id(source) : nullptr;
+    return kind && (!strcmp(kind, "dshow_input") || !strcmp(kind, "v4l2_input") || !strcmp(kind, "pipewire-camera-source"));
+}
+
+static void list_looks(obs_data_t *out)
+{
+    auto list = obs_data_array_create();
+    for (auto &[name, text] : gallery()) {
+        auto json = Json::parse(text);
+        auto item = obs_data_create();
+        obs_data_set_string(item, "id", name.c_str());
+        obs_data_set_string(item, "group", json["group"].text.c_str());
+        obs_data_array_push_back(list, item);
+        obs_data_release(item);
+    }
+    obs_data_set_array(out, "looks", list);
+    obs_data_array_release(list);
+    obs_data_set_string(out, "state", "ready");
 }
 
 static void request(obs_data_t *in, obs_data_t *out, void *)
 {
-    auto op = obs_data_get_string(in, "op");
-    const bool set = !strcmp(op, "set"), off = !strcmp(op, "off");
-    Choice choice;
-    if ((!set && !off && strcmp(op, "status")) || (set && !configure(in, choice)))
-        return obs_data_set_string(out, "state", "invalid");
-    if (!factory && !off)
-        return obs_data_set_string(out, "state", "no_runner");
+    Request call;
+    call.op = obs_data_get_string(in, "op");
+    call.key = obs_data_get_string(in, "key");
+    call.out = out;
+    auto refuse = [&](const char *state, const char *why) {
+        obs_data_set_string(out, "state", state);
+        if (*why)
+            obs_data_set_string(out, "why", why);
+    };
+    if (call.op == "looks")
+        return list_looks(out);
+    const bool off = call.op == "off", write = call.op == "set" || call.op == "add";
+    if (!off && !write && call.op != "status" && call.op != "remove")
+        return refuse("invalid", "an unknown op");
+    long long faces, events;
+    if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
+        return refuse("invalid", "a number is out of bounds");
+    call.faces = int(faces);
+    call.events = int(events);
+    if (write) {
+        std::string why;
+        auto list = obs_data_get_array(in, "layers");
+        size_t count = obs_data_array_count(list);
+        bool ok = count <= most_layers;
+        for (size_t i = 0; ok && i < count; ++i) {
+            auto item = obs_data_array_item(list, i);
+            Layer layer;
+            ok = read_layer(item, layer, why);
+            obs_data_release(item);
+            call.layers.push_back(std::move(layer));
+        }
+        obs_data_array_release(list);
+        if (!ok)
+            return refuse("invalid", why.empty() ? "too many looks at once" : why.c_str());
+    }
     auto parent = obs_get_source_by_name(obs_data_get_string(in, "source"));
-    if (!parent)
-        return obs_data_set_string(out, "state", "no_input");
-    auto kind = obs_source_get_unversioned_id(parent);
-    if (strcmp(kind, "dshow_input") && strcmp(kind, "v4l2_input") && strcmp(kind, "pipewire-camera-source")) {
+    if (!camera(parent)) {
         obs_source_release(parent);
-        return obs_data_set_string(out, "state", "no_input");
+        return refuse("no_input", "");
     }
     auto filter = obs_source_get_filter_by_name(parent, title);
-    if (!filter && set) {
-        filter = obs_source_create_private(id, title, nullptr);
-        if (filter)
-            obs_source_filter_add(parent, filter);
-    }
-    if (!filter) {
-        obs_data_set_string(out, "state", set ? "failed" : "ready");
-    } else if (strcmp(obs_source_get_id(filter), id)) {
-        obs_data_set_string(out, "state", "conflict");
+    if (filter && strcmp(obs_source_get_id(filter), id)) {
+        refuse("conflict", "another filter has this name");
     } else if (off) {
-        obs_source_filter_remove(parent, filter);
-        obs_data_set_string(out, "state", "ready");
+        if (filter)
+            obs_source_filter_remove(parent, filter);
+        refuse("ready", "");
     } else {
-        calldata_t params{};
-        Request call{set ? &choice : nullptr, out};
-        calldata_set_ptr(&params, "request", &call);
-        if (!proc_handler_call(obs_source_get_proc_handler(filter), "face_control", &params))
-            obs_data_set_string(out, "state", "failed");
-        calldata_free(&params);
+        if (!filter && write) {
+            filter = obs_source_create_private(id, title, nullptr);
+            if (filter)
+                obs_source_filter_add(parent, filter);
+        }
+        if (!filter) {
+            refuse(write ? "failed" : "ready", "");
+        } else {
+            calldata_t params{};
+            calldata_set_ptr(&params, "request", &call);
+            if (!proc_handler_call(obs_source_get_proc_handler(filter), "face_control", &params))
+                refuse("failed", "");
+            calldata_free(&params);
+        }
     }
     obs_source_release(filter);
     obs_source_release(parent);
@@ -326,7 +562,8 @@ bool obs_module_load()
     obs_source_info info{};
     info.id = face::id;
     info.type = OBS_SOURCE_TYPE_FILTER;
-    info.output_flags = OBS_SOURCE_VIDEO;
+    // Only made by a request: nothing for the list of filters in OBS.
+    info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED;
     info.get_name = [](void *) -> const char * { return face::title; };
     info.create = [](obs_data_t *, obs_source_t *s) -> void * {
         auto f = new face::Filter(s);
@@ -344,6 +581,12 @@ bool obs_module_load()
     };
     obs_register_source(&info);
     return true;
+}
+void obs_module_unload()
+{
+    obs_enter_graphics();
+    face::Scene::forget();
+    obs_leave_graphics();
 }
 void obs_module_post_load()
 {

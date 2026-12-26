@@ -1,0 +1,20 @@
+{
+  "id": "cat", "group": "animals", "on": "nose", "fit": true,
+  "parts": [
+    {"shape": "plate", "round": 6, "line": [[-2.4, 0], [2.4, 0], [1.9, 2.4], [0.5, 5.2], [-0.5, 5.2], [-1.9, 2.4]], "centre": [0, 1.7], "thick": 0.5, "puff": 0.9, "at": [5.2, 10.4, -1.5], "turn": [-6, 14, -20], "mirror": true, "color": "#3a3340", "to": "#5b5165", "fuzz": 0.6, "sway": 0.35, "dye": true},
+    {"shape": "plate", "round": 6, "line": [[-1.5, 0.3], [1.5, 0.3], [1.15, 1.9], [0.25, 3.8], [-0.25, 3.8], [-1.15, 1.9]], "centre": [0, 1.4], "thick": 0.2, "puff": 0.35, "at": [5.25, 10.7, -0.45], "turn": [-6, 14, -20], "mirror": true, "color": "#ff9db4", "to": "#ffc4d2", "fuzz": 0.4, "sway": 0.35},
+    {"shape": "plate", "round": 6, "line": [[0, -0.6], [0.55, -0.25], [0.95, 0.35], [0.5, 0.6], [-0.5, 0.6], [-0.95, 0.35], [-0.55, -0.25]], "thick": 0.3, "puff": 0.35, "at": [0, -0.75, 7.85], "turn": [-12, 0, 0], "color": "#ef7f9b", "to": "#ffb0c4", "shine": 0.8},
+    {"shape": "tube", "line": [[2.6, -0.2, 0], [5.4, 0.5, -0.8], [8.6, 0.6, -2.6]], "radius": [0.07, 0.05, 0.02], "at": [0, -1.9, 6.2], "mirror": true, "color": "#ffffff", "glow": 0.5},
+    {"shape": "tube", "line": [[2.7, 0, 0], [5.6, 0.1, -0.8], [8.9, -0.3, -2.6]], "radius": [0.07, 0.05, 0.02], "at": [0, -2.6, 6], "mirror": true, "color": "#ffffff", "glow": 0.5},
+    {"shape": "tube", "line": [[2.6, 0, 0], [5.3, -0.5, -0.8], [8.3, -1.5, -2.6]], "radius": [0.07, 0.05, 0.02], "at": [0, -3.2, 5.8], "mirror": true, "color": "#ffffff", "glow": 0.5}
+  ],
+  "paint": [
+    {"mode": "cover", "line": [[0, -1.9], [1.7, -1.7], [2.9, -2.6], [2.2, -3.8], [0, -3.3], [-2.2, -3.8], [-2.9, -2.6], [-1.7, -1.7]], "color": "#fff6f2", "strength": 0.72, "soft": 1.1},
+    {"line": [[2.2, -2.3], [2.25, -2.3]], "closed": false, "width": 0.26, "mirror": true, "color": "#4a3a40", "strength": 0.6, "soft": 0.12},
+    {"line": [[2.7, -2.9], [2.75, -2.9]], "closed": false, "width": 0.24, "mirror": true, "color": "#4a3a40", "strength": 0.6, "soft": 0.12},
+    {"line": [[1.8, -2.95], [1.85, -2.95]], "closed": false, "width": 0.24, "mirror": true, "color": "#4a3a40", "strength": 0.6, "soft": 0.12},
+    {"mode": "cover", "on": "upper lash", "width": 0.3, "mirror": true, "color": "#1c1820", "soft": 0.1},
+    {"mode": "cover", "line": [[4.7, 2.7], [5.5, 3.2], [6.4, 3.9]], "closed": false, "width": 0.34, "taper": true, "mirror": true, "color": "#1c1820", "soft": 0.1},
+    {"line": [[3.6, -0.8], [6, 0], [6.4, -1.6], [4.2, -2]], "mirror": true, "color": "#ff8fa8", "strength": 0.45, "soft": 2}
+  ]
+}

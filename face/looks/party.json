@@ -1,0 +1,13 @@
+{
+  "id": "party", "group": "hats", "on": "forehead", "fit": true,
+  "parts": [
+    {"shape": "lathe", "round": 1, "line": [[4.8, 0], [3.6, 2.75]], "at": [1.4, 10.9, -2.2], "turn": [9, 0, -9], "color": "#7b4dff", "shine": 0.5, "dye": true},
+    {"shape": "lathe", "round": 1, "line": [[3.6, 2.75], [2.4, 5.5]], "at": [1.4, 10.9, -2.2], "turn": [9, 0, -9], "color": "#ffc93d", "shine": 0.5},
+    {"shape": "lathe", "round": 1, "line": [[2.4, 5.5], [1.2, 8.25]], "at": [1.4, 10.9, -2.2], "turn": [9, 0, -9], "color": "#ff4f8b", "shine": 0.5},
+    {"shape": "lathe", "round": 1, "line": [[1.2, 8.25], [0, 11]], "at": [1.4, 10.9, -2.2], "turn": [9, 0, -9], "color": "#35c9b4", "shine": 0.5},
+    {"shape": "ball", "size": [1.2, 1.2, 1.2], "at": [3.1, 21.7, -0.5], "color": "#fff0c4", "to": "#ffffff", "fuzz": 0.6}
+  ],
+  "magic": [
+    {"what": "confetti", "from": "forehead", "area": 20, "rate": 14, "size": 1.3, "speed": 26, "spread": 80, "life": 2.4, "fall": 26, "colors": ["#ff4f8b", "#ffc93d", "#35c9b4", "#7b4dff", "#4aa8ff"]}
+  ]
+}
