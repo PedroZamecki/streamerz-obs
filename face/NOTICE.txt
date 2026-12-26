@@ -9,3 +9,6 @@ keeps 7 results of the 52 blendshapes.
 
 ncnn is copyright Tencent and its contributors. Its BSD 3-Clause license and
 the additional notices for code it incorporates follow in the release notices.
+
+Embedded model images use stb_image by Sean Barrett and contributors, under
+the public domain dedication in ncnn's src/stb_image.h.

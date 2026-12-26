@@ -342,6 +342,20 @@ class Scene
         }
         if (look && look->fit)
             size *= f.width;
+        Turn rotation;
+        if (look && look->animation.duration > 0) {
+            auto &a = look->animation;
+            float t = std::fmod(time, a.duration);
+            if (!a.translation.keys.empty())
+                at = at + a.translation.at(t).value * size;
+            if (!a.scale.keys.empty())
+                size *= a.scale.at(t).value.x;
+            if (!a.rotation.keys.empty()) {
+                auto k = a.rotation.at(t, true);
+                rotation = {k.w, k.value.x, k.value.y, k.value.z};
+            }
+        }
+        set("rotation", rotation.x, rotation.y, rotation.z, rotation.w);
         set("anchor", still.x, still.y, still.z, size);
         set("place", at.x, at.y, at.z, angle);
         auto s = p.turn.back() * f.swing;

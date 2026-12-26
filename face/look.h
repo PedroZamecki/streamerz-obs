@@ -2,6 +2,7 @@
 // A look, read from its file (docs/LOOKS.md) and made ready to draw. No graphics card needed here.
 #pragma once
 #include "canvas.h"
+#include "animation.h"
 #include "json.h"
 #include <cstring>
 
@@ -96,6 +97,7 @@ struct Look {
     Anchor on;
     bool fit = false;
     Mesh solid, clear;
+    Animation animation;
     float reach = 0; // the farthest of them from the anchor
     std::array<Canvas, 3> paint{Canvas(2), Canvas(4), Canvas(2)}; // tint, cover, soften
     std::vector<Bend> bends;

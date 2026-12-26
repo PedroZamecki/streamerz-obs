@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "capture.h"
+#include "assets.h"
 #include "inference.h"
 #include "looks.h"
 #include "preview.h"
@@ -35,9 +36,10 @@ static void (*emit)(const char *source, const char *what) = [](const char *sourc
 struct Wanted {
     std::vector<Layer> layers;
     unsigned faces = 1, events = 0;
+    Quality quality = Quality::Automatic;
 };
 struct Told {
-    std::atomic<unsigned> costUs{0}, hz{0}, faces{0};
+    std::atomic<unsigned> costUs{0}, hz{0}, faces{0}, delayMs{0};
     std::atomic<bool> retrying{false};
 };
 
@@ -63,11 +65,24 @@ struct Filter {
     // Only for the graphics thread from here.
     std::vector<Layer> layers;
     unsigned faces = 1, events = 0;
+    Quality quality = Quality::Automatic;
     std::unique_ptr<Worker> worker;
     Result result;
     Capture capture;
     Scene scene;
     gs_texrender_t *full = nullptr, *colored = nullptr;
+    // The camera can be two pictures ahead of inference: one for the fence, one for the worker.
+    gs_texrender_t *history[2]{};
+    uint64_t stamp[2]{}, displayed = 0;
+    void forget_history()
+    {
+        for (auto &buffer : history) {
+            gs_texrender_destroy(buffer);
+            buffer = nullptr;
+        }
+        stamp[0] = stamp[1] = displayed = 0;
+        told.delayMs = 0;
+    }
     std::array<Shown, limit> shown{};
     std::map<std::string, Fade> tones;
     unsigned w = 0, h = 0, active = 0;
@@ -81,7 +96,11 @@ struct Filter {
         if (watching)
             return;
         gs_device_loss callbacks{};
-        callbacks.device_loss_release = [](void *data) { static_cast<Filter *>(data)->capture.lost(); };
+        callbacks.device_loss_release = [](void *data) {
+            auto f = static_cast<Filter *>(data);
+            f->capture.lost();
+            f->stamp[0] = f->stamp[1] = f->displayed = 0;
+        };
         callbacks.device_loss_rebuild = [](void *, void *) {};
         callbacks.data = this;
         gs_register_loss_callbacks(&callbacks);
@@ -102,6 +121,7 @@ struct Filter {
         result = {};
         active = 0;
         shown = {};
+        forget_history();
         capture.clear();
         scene.clear();
         gs_texrender_destroy(full);
@@ -131,6 +151,7 @@ struct Filter {
             layers = std::move(next);
             faces = wanted.faces;
             events = wanted.events;
+            quality = wanted.quality;
             retry = delay = 0;
             told.retrying = false;
         }
@@ -279,11 +300,25 @@ struct Filter {
                 retry = delay = 0;
                 told.retrying = false;
                 told.costUs = result.costUs;
-                told.hz = result.hz;
+                told.hz = result.rate.target(quality);
             }
         }
         light += ((result.light > 0 ? result.light : .5f) - light) * std::min(1.f, dt * 3);
-        auto seen = move(now, dt);
+        const bool hold = follow && quality == Quality::Glued;
+        if (!hold && displayed)
+            forget_history();
+        bool advance = now != displayed && (!displayed || dt > 0);
+        if (hold && advance) {
+            // Recycle the oldest target. No GPU copy, and no waiting if inference misses its deadline.
+            std::swap(history[0], history[1]);
+            std::swap(full, history[1]);
+            stamp[0] = stamp[1];
+            stamp[1] = displayed;
+            displayed = now;
+        }
+        uint64_t showAt = hold && stamp[0] && now - stamp[0] < 250000000 ? stamp[0] : now;
+        told.delayMs = unsigned((now - showAt + 500000) / 1000000);
+        auto seen = move(showAt, dt);
         if (camera)
             active = seen;
         else
@@ -301,16 +336,18 @@ struct Filter {
             auto &t = l.look->tone;
             tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
         }
-        if (!sample && !there && !tone)
+        if (!sample && !there && !tone && !hold)
             return plain();
         auto image = render(full, w, h, [&] { plain(); });
         bool expressions = (events & ((1u << Count) - 1)) != 0;
         for (auto &l : layers)
             expressions |= l.look->expressions();
-        if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions))) {
+        if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions, result.rate.target(quality)))) {
             fail(now);
             return plain();
         }
+        if (showAt != now)
+            image = gs_texrender_get_texture(history[0]);
         if (tone) {
             auto raw = image;
             image = render(colored, w, h, [&] { scene.toned(raw, tone); });
@@ -372,16 +409,27 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
                      color < 0 ? -1 : int(color >> 16 | (color & 0xff00) | (color & 255) << 16)};
     layer.end = seconds ? clock_ns() + uint64_t(seconds) * 1000000000 : 0;
     std::string look = obs_data_get_string(in, "look"), art = obs_data_get_string(in, "art"), picture = obs_data_get_string(in, "picture"),
-                file = obs_data_get_string(in, "file");
+                file = obs_data_get_string(in, "file"), model = obs_data_get_string(in, "model");
     layer.key = obs_data_get_string(in, "key");
-    if (look.empty() + art.empty() + picture.empty() + file.empty() != 3 || layer.key.size() > 64 || art.size() > 65536) {
-        why = "give one of look, art, picture or file";
+    if (look.empty() + art.empty() + picture.empty() + file.empty() + model.empty() != 4 || layer.key.size() > 64 || art.size() > 65536) {
+        why = "give one of look, art, model, picture or file";
         return false;
     }
     if (layer.key.empty())
-        layer.key = !look.empty() ? look : !art.empty() ? "art" : "picture";
+        layer.key = !look.empty() ? look : !art.empty() ? "art" : !model.empty() ? "model" : "picture";
     layer.asked = obs_data_get_json(in);
     try {
+        if (!model.empty()) {
+            auto look = std::make_shared<Look>();
+            Json on;
+            on.text = obs_data_get_string(in, "on");
+            if (!on.text.empty())
+                on.kind = Json::Text;
+            look->on = Anchor::read(on, "eyes");
+            Glb{}.load(*look, asset_bytes(model, 8 * 1024 * 1024), 100, look->on.still());
+            layer.look = std::move(look);
+            return true;
+        }
         if (!picture.empty() || !file.empty()) {
             auto source = file.empty() ? obs_get_source_by_name(picture.c_str()) : image(file);
             if (source && !strcmp(obs_source_get_unversioned_id(source), "image_source"))
@@ -429,7 +477,7 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
 struct Request {
     std::string op, key;
     std::vector<Layer> layers;
-    int faces = 0, events = -1;
+    int faces = 0, events = -1, quality = -1;
     obs_data_t *out;
 };
 
@@ -465,6 +513,8 @@ static void control(void *data, calldata_t *params)
             f.wanted.faces = unsigned(request->faces);
         if (request->events >= 0)
             f.wanted.events = unsigned(request->events);
+        if (request->quality >= 0)
+            f.wanted.quality = Quality(request->quality);
         f.fresh = true;
     }
     auto list = obs_data_array_create();
@@ -482,6 +532,8 @@ static void control(void *data, calldata_t *params)
     obs_data_set_string(request->out, "state", f.told.retrying ? "retrying" : "ready");
     obs_data_set_int(request->out, "workerUs", f.told.costUs);
     obs_data_set_int(request->out, "rate", f.told.hz);
+    obs_data_set_string(request->out, "quality", qualities[unsigned(f.wanted.quality)]);
+    obs_data_set_int(request->out, "delayMs", f.told.delayMs);
     obs_data_set_int(request->out, "faces", f.told.faces);
 }
 
@@ -535,6 +587,13 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     long long faces, events;
     if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
         return refuse("invalid", "a number is out of bounds");
+    if (write && obs_data_has_user_value(in, "quality")) {
+        std::string mode = obs_data_get_string(in, "quality");
+        auto it = std::find(std::begin(qualities), std::end(qualities), mode);
+        if (it == std::end(qualities))
+            return refuse("invalid", "quality must be automatic, fastest, lightest or glued");
+        call.quality = int(it - std::begin(qualities));
+    }
     call.faces = int(faces);
     call.events = int(events);
     if (write || preview || trying) {
