@@ -90,3 +90,25 @@ doesn't look for a face at all.
 64 KiB of text, 96 pieces, 60,000 corners, 16 bends and 8 effects in a look, 12 looks at once.
 
 After changing a look of the gallery, see it with `scripts/face-gallery.sh` ([FACE.md](FACE.md)).
+
+## Bringing a model
+
+For a first test, export a rigid object as a binary glTF 2 file. Put its origin where the bridge of the glasses
+touches the nose. Positions are metres, so a pair of glasses is about 0.14 wide. In a filter request use
+`{"model":"/home/me/shades.glb","on":"eyes","size":100}` as a layer. The normal position, angle, opacity and
+size controls work on it. The camera never supplies a model or a file name.
+
+Use one embedded buffer, triangle meshes, float positions and normals, unsigned indices, and the first UV set
+(float pairs). Normals are calculated if absent. Material colour, metallic, roughness, occlusion, emission, alpha
+and tangent space normal maps are sampled at **vertices** on load. This trades fine texture detail on sparse
+surfaces for no extra texture reads while drawing. Export tangents for normal maps. The shader uses the light
+level from the face, its room reflection and the depth of the head. A static model gets a soft contact shadow
+estimated from its vertices. It cannot see individual hairs.
+
+The first animation loops. Animate translation, rotation or uniform positive scale of a single root with no
+initial transform. Use STEP or LINEAR and up to 1024 keys per channel. Put static parts under that root.
+Skins, morph targets, separate files, compression and required extensions are unsupported.
+
+Keep the whole animation within 60 cm of its anchor, the GLB under 8 MiB, JSON under 512 KiB, 256 nodes,
+24 levels, 60000 vertices and 100000 triangles. Embed at most eight PNG or JPEG images up to 2048 by 2048
+and 32 MiB decoded in total. A refused model leaves the previous look on.

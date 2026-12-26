@@ -2,6 +2,7 @@
 // Just enough JSON to read a look: obs_data keeps no lists of numbers.
 #pragma once
 #include <cstdlib>
+#include <cmath>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -36,11 +37,18 @@ struct Json {
     static Json parse(const std::string &text)
     {
         const char *p = text.c_str(), *end = p + text.size();
-        auto out = value(p, end, 0);
-        space(p, end);
-        if (p != end)
-            throw std::runtime_error("text after the end");
-        return out;
+        try {
+            auto out = value(p, end, 0);
+            space(p, end);
+            if (p != end)
+                throw std::runtime_error("text after the end");
+            return out;
+        } catch (const std::runtime_error &e) {
+            unsigned line = 1;
+            for (auto at = text.c_str(); at < p; ++at)
+                line += *at == '\n';
+            throw std::runtime_error("line " + std::to_string(line) + ": " + e.what());
+        }
     }
 
   private:
@@ -64,7 +72,7 @@ struct Json {
     }
     static Json value(const char *&p, const char *end, int depth)
     {
-        if (depth > 8)
+        if (depth > 12)
             throw std::runtime_error("too deep");
         space(p, end);
         Json out;
@@ -121,6 +129,23 @@ struct Json {
                     n += (*p - '0') * (unit /= 10);
             if (!some)
                 throw std::runtime_error("not a value");
+            if (p < end && (*p == 'e' || *p == 'E')) {
+                ++p;
+                bool negative = p < end && *p == '-';
+                if (negative || (p < end && *p == '+'))
+                    ++p;
+                if (p == end || *p < '0' || *p > '9')
+                    throw std::runtime_error("missing exponent");
+                unsigned exponent = 0;
+                for (; p < end && *p >= '0' && *p <= '9'; ++p) {
+                    exponent = exponent * 10 + unsigned(*p - '0');
+                    if (exponent > 308)
+                        throw std::runtime_error("exponent too large");
+                }
+                n *= std::pow(10., negative ? -int(exponent) : int(exponent));
+            }
+            if (!std::isfinite(n))
+                throw std::runtime_error("number too large");
             out.kind = Number;
             out.number = minus ? -n : n;
         }

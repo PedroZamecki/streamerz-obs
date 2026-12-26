@@ -19,6 +19,10 @@ class Face(unittest.TestCase):
             # The drawn head is for previews only.
             if source.name not in ('head.h', 'preview.h'):
                 self.assertNotRegex(text, r'(#include.*head\.h|fixture::)', source.name)
+            if source.name == 'assets.h':
+                self.assertEqual(text.count('#include <fstream>'), 1)
+                self.assertIn('std::ifstream in(file, std::ios::binary)', text)
+                text = text.replace('#include <fstream>', '')
             self.assertNotRegex(text, r'\b(fopen|fwrite|fstream|ofstream|CreateFile\w*|WriteFile|send|sendto|connect|socket|'
                                       r'WinHttp\w*|curl\w*|obs_data_save\w*|obs_source_update|obs_source_save|os_quick_write\w*)\b', source.name)
 

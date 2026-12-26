@@ -189,11 +189,12 @@ collection.
 
 | field | | without it |
 | --- | --- | --- |
-| look | an id of the gallery | one of look, art, file and picture is needed |
+| look | an id of the gallery | one of look, art, model, file and picture is needed |
 | art | a look as text ([LOOKS.md](LOOKS.md)) | |
+| model | full local path to a binary glTF 2 model (see [LOOKS.md](LOOKS.md)) | anchored at eyes |
 | file | the full path of a picture on this computer, opened by OBS | |
 | picture | the name of an image source in OBS | |
-| on | for a file or a picture, the place on the face | nose |
+| on | for a model, file or picture, the place on the face | nose |
 | key | to tell it from the others, up to 64 letters | the look's id |
 | size | percent, 10 to 300 | 100 |
 | x, y | to the right and up, in hundredths of the width between the eyes, -200 to 200 | 0 |

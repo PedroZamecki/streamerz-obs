@@ -7,6 +7,7 @@ uniform texture2d cover;
 uniform float4 turn0;  // head to picture: right, up, to the camera, in pixels. The fourth is the place, and which way is near.
 uniform float4 turn1;
 uniform float4 turn2;
+uniform float4 rotation;
 uniform float4 anchor; // the point of the canonical head it hangs on, and its size
 uniform float4 place;  // where that point is on this head, and an angle
 uniform float4 swing;  // how far what sways is left behind, and pixels in a centimetre
@@ -118,14 +119,21 @@ float4 head(float3 p)
     return float4(turn0.w + r.x * near, turn1.w - r.y * near, r.z / swing.w, 1.0);
 }
 
+float3 orient(float3 p)
+{
+    float3 d = 2.0 * cross(rotation.xyz, p);
+    return p + rotation.w * d + cross(rotation.xyz, d);
+}
+
 Solid solid_vertex(Solid v)
 {
     Solid o;
     float c = cos(place.w);
     float s = sin(place.w);
-    float3 p = (v.pos.xyz - anchor.xyz) * anchor.w;
+    float3 p = orient(v.pos.xyz - anchor.xyz) * anchor.w;
     p = float3(c * p.x - s * p.y, s * p.x + c * p.y, p.z) + place.xyz + swing.xyz * v.uv.w;
-    float3 n = float3(c * v.normal.x - s * v.normal.y, s * v.normal.x + c * v.normal.y, v.normal.z);
+    float3 axis = orient(v.normal);
+    float3 n = float3(c * axis.x - s * axis.y, s * axis.x + c * axis.y, axis.z);
     o.pos = mul(head(p), ViewProj);
     o.normal = float3(dot(turn0.xyz, n), dot(turn1.xyz, n), dot(turn2.xyz, n)) / swing.w;
     o.color = v.color;

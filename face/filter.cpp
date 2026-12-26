@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "capture.h"
+#include "assets.h"
 #include "inference.h"
 #include "looks.h"
 #include "preview.h"
@@ -387,16 +388,27 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
                      color < 0 ? -1 : int(color >> 16 | (color & 0xff00) | (color & 255) << 16)};
     layer.end = seconds ? clock_ns() + uint64_t(seconds) * 1000000000 : 0;
     std::string look = obs_data_get_string(in, "look"), art = obs_data_get_string(in, "art"), picture = obs_data_get_string(in, "picture"),
-                file = obs_data_get_string(in, "file");
+                file = obs_data_get_string(in, "file"), model = obs_data_get_string(in, "model");
     layer.key = obs_data_get_string(in, "key");
-    if (look.empty() + art.empty() + picture.empty() + file.empty() != 3 || layer.key.size() > 64 || art.size() > 65536) {
-        why = "give one of look, art, picture or file";
+    if (look.empty() + art.empty() + picture.empty() + file.empty() + model.empty() != 4 || layer.key.size() > 64 || art.size() > 65536) {
+        why = "give one of look, art, model, picture or file";
         return false;
     }
     if (layer.key.empty())
-        layer.key = !look.empty() ? look : !art.empty() ? "art" : "picture";
+        layer.key = !look.empty() ? look : !art.empty() ? "art" : !model.empty() ? "model" : "picture";
     layer.asked = obs_data_get_json(in);
     try {
+        if (!model.empty()) {
+            auto look = std::make_shared<Look>();
+            Json on;
+            on.text = obs_data_get_string(in, "on");
+            if (!on.text.empty())
+                on.kind = Json::Text;
+            look->on = Anchor::read(on, "eyes");
+            Glb{}.load(*look, asset_bytes(model, 8 * 1024 * 1024), 100, look->on.still());
+            layer.look = std::move(look);
+            return true;
+        }
         if (!picture.empty() || !file.empty()) {
             auto source = file.empty() ? obs_get_source_by_name(picture.c_str()) : image(file);
             if (source && !strcmp(obs_source_get_unversioned_id(source), "image_source"))
