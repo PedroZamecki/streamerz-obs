@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 FACE = Path(__file__).resolve().parents[1]/'face'
-GROUPS = ('animals', 'glasses', 'hats', 'makeup', 'paint', 'shape', 'magic', 'season', 'colour')
+GROUPS = ('animals', 'glasses', 'hats', 'makeup', 'paint', 'shape', 'magic', 'season', 'colour', 'room')
 
 
 def text(value):

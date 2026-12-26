@@ -12,10 +12,13 @@ file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json")
 add_custom_command(OUTPUT "${made}/weights.h" "${made}/mesh.h"
   COMMAND "${Python3_EXECUTABLE}" -P "${PROJECT_SOURCE_DIR}/scripts/face_model.py" "${STREAMERZ_FACE_MODELS}" "${made}"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
+add_custom_command(OUTPUT "${made}/people.h"
+  COMMAND "${Python3_EXECUTABLE}" -P "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${STREAMERZ_FACE_MODELS}/selfie_segmenter_landscape.tflite" "${made}/people.h"
+  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
 add_custom_command(OUTPUT "${made}/looks.h" "${made}/effect.h" "${made}/compute-text.h"
   COMMAND "${Python3_EXECUTABLE}" -P "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" "${made}"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect compute.glsl ${looks} VERBATIM)
-add_custom_target(face-made DEPENDS "${made}/weights.h" "${made}/mesh.h" "${made}/looks.h" "${made}/effect.h" "${made}/compute-text.h")
+add_custom_target(face-made DEPENDS "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/effect.h" "${made}/compute-text.h")
 
 add_library(face-inference STATIC inference.cpp texture.cpp)
 target_include_directories(face-inference SYSTEM PRIVATE "${STREAMERZ_FACE_MODELS}/../ncnn/src")
@@ -92,7 +95,7 @@ if(STREAMERZ_OBS_TEST)
   foreach(part still moving cost)
     add_test(NAME inference-${part} COMMAND inference-test ${part})
   endforeach()
-  foreach(part life card long "looks 1/3" "looks 2/3" "looks 3/3")
+  foreach(part life card people long "looks 1/3" "looks 2/3" "looks 3/3")
     string(REPLACE " " ";" words "${part}")
     add_test(NAME "face ${part}" COMMAND face-test ${words} WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   endforeach()

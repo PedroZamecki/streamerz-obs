@@ -209,11 +209,12 @@ static int bench(int count, char **args)
         check(says(ask(json + "}"), "\"ready\""), "a look of the gallery");
         os_sleep_ms(4000);
         measure(set.c_str(), seconds, fps);
+        const bool follows = filter()->tracks();
         ask(R"({"op":"off"})");
         os_sleep_ms(300);
         if (found)
             printf("  found after %.0f ms\n", first);
-        else if (set != "noir")
+        else if (follows)
             drawnOn = false;
     }
     measure("off again", std::min(3., seconds), fps);

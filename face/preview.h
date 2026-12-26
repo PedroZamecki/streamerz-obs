@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Looks on the drawn head, so that they can be chosen and written with no camera and nobody in the picture.
 #pragma once
+#include "behind.h"
 #include "head.h"
 #include "scene.h"
 #include <util/platform.h>
@@ -56,12 +57,18 @@ struct Preview {
         gs_texrender_t *plain = nullptr, *whole = nullptr;
         gs_stagesurf_t *copy = nullptr;
         Tone tone;
+        Backdrop back;
+        Behind behind;
+        gs_texture_t *checks = nullptr;
         for (auto &l : layers)
-            if (l.look->tone && (l.look->when < 0 || (active >> l.look->when & 1))) {
+            if (l.look->when < 0 || (active >> l.look->when & 1)) {
                 auto &t = l.look->tone;
                 float k = l.options.opacity;
                 tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
+                back = back.with(l.look->behind, k);
             }
+        if (back)
+            behind.make();
         obs_enter_graphics();
         auto picture = gs_texture_create(n, n, GS_RGBA, 1, &data, 0);
         copy = gs_stagesurface_create(n, n, GS_RGBA);
@@ -70,7 +77,21 @@ struct Preview {
             // What pops up or flies has had a second and a half to do so.
             scene.settle(layers, shown, float(n), float(n));
             auto image = tone ? render(plain, n, n, [&] { scene.toned(picture, tone); }) : picture;
+            if (image && back)
+                image = behind.draw(scene, picture, image, n, n, back, 1, 60);
+            if (back.clear > 0) {
+                // Nothing there, as drawing programs show it.
+                std::vector<uint32_t> squares(n * n);
+                for (unsigned i = 0; i < n * n; ++i)
+                    squares[i] = (i % n / 20 + i / n / 20) % 2 ? 0xffe5e4e4u : 0xfffafafau;
+                auto from = reinterpret_cast<const uint8_t *>(squares.data());
+                checks = gs_texture_create(n, n, GS_RGBA, 1, &from, 0);
+            }
             auto out = image ? render(whole, n, n, [&] {
+                if (checks)
+                    sprite(checks, n, n);
+                if (back)
+                    gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
                 sprite(image, n, n);
                 scene.draw(image, float(n), float(n), shown, layers, .62f);
             }) : nullptr;
@@ -94,6 +115,8 @@ struct Preview {
             gs_stagesurface_unmap(copy);
         }
         scene.clear();
+        behind.clear();
+        gs_texture_destroy(checks);
         gs_texrender_destroy(plain);
         gs_texrender_destroy(whole);
         gs_stagesurface_destroy(copy);

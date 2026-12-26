@@ -4,6 +4,7 @@ uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform texture2d tint;
 uniform texture2d cover;
+uniform texture2d room;
 uniform float4 turn0;  // head to picture: right, up, to the camera, in pixels. The fourth is the place, and which way is near.
 uniform float4 turn1;
 uniform float4 turn2;
@@ -14,6 +15,7 @@ uniform float4 swing;  // how far what sways is left behind, and pixels in a cen
 uniform float4 texel;  // one step to the right and one down, in the picture
 uniform float4 tone;   // gray, warm, contrast, bright
 uniform float4 dye;
+uniform float4 behind; // clear, blur, dim, gray
 uniform float light;
 uniform float strength;
 uniform float time;
@@ -68,6 +70,68 @@ float4 tone_pixel(Placed v) : TARGET
     float2 d = v.uv.xy - float2(0.5, 0.5);
     rgb *= 1.0 - edge * smoothstep(0.12, 0.55, dot(d, d) * 1.4);
     return float4(rgb, c.a);
+}
+
+// The room without the people in it: how much of a point is left is in alpha.
+float4 emptied_pixel(Placed v) : TARGET
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; ++i)
+        sum += image.SampleLevel(smooth_clamp, v.uv.xy + float2((float(i % 2) - 0.5) * texel.x, (float(i / 2) - 0.5) * texel.w), 0.0).rgb;
+    float left = 1.0 - smoothstep(0.05, 0.5, cover.SampleLevel(smooth_clamp, v.uv.xy, 0.0).x);
+    return float4(sum * 0.25 * left, left);
+}
+float4 blurred_pixel(Placed v) : TARGET
+{
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int i = -10; i <= 10; ++i) {
+        float t = float(i) / 10.0;
+        float w = exp(-3.0 * t * t);
+        sum += image.SampleLevel(smooth_clamp, v.uv.xy + texel.xy * t, 0.0) * w;
+        total += w;
+    }
+    return sum / total;
+}
+
+// How much of a point is a person. The model sees a small picture, so near an edge a point goes with those around it
+// that have its colour.
+float person(float2 uv, float3 c)
+{
+    float2 step_ = texel.xy;
+    float a = cover.SampleLevel(smooth_clamp, uv + step_ * float2(-1.0, -1.0), 0.0).x;
+    float b = cover.SampleLevel(smooth_clamp, uv + step_ * float2(1.0, -1.0), 0.0).x;
+    float d = cover.SampleLevel(smooth_clamp, uv + step_ * float2(-1.0, 1.0), 0.0).x;
+    float e = cover.SampleLevel(smooth_clamp, uv + step_ * float2(1.0, 1.0), 0.0).x;
+    float most = max(max(a, b), max(d, e));
+    float least = min(min(a, b), min(d, e));
+    if (most - least < 0.02)
+        return least;
+    float2 at = uv / step_ - float2(0.5, 0.5);
+    float2 from = floor(at);
+    float sum = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        float2 k = from + float2(float(i % 4) - 1.0, float(i / 4) - 1.0);
+        float2 p = (k + float2(0.5, 0.5)) * step_;
+        float2 far = k - at;
+        float3 off = tint.SampleLevel(smooth_clamp, p, 0.0).rgb - c;
+        float w = exp(-0.6 * dot(far, far) - 40.0 * dot(off, off)) + 0.00001;
+        sum += cover.SampleLevel(smooth_clamp, p, 0.0).x * w;
+        total += w;
+    }
+    return sum / total;
+}
+
+float4 behind_pixel(Placed v) : TARGET
+{
+    float4 c = image.Sample(smooth_clamp, v.uv.xy);
+    float a = smoothstep(0.35, 0.8, person(v.uv.xy, c.rgb));
+    float4 soft = room.Sample(smooth_clamp, v.uv.xy);
+    float3 back = lerp(c.rgb, soft.rgb / max(soft.a, 0.001), saturate(behind.y * 8.0) * step(0.001, soft.a));
+    back = lerp(back, float3(1.0, 1.0, 1.0) * gray(back), behind.w) * (1.0 - behind.z);
+    float4 result = lerp(float4(back * c.a, c.a) * (1.0 - behind.x), c, a);
+    return result;
 }
 
 // Skin made even, keeping its edges: a point far in colour from the middle counts for little.
@@ -354,6 +418,9 @@ float4 fire_pixel(Placed v) : TARGET
 technique Plain { pass { vertex_shader = flat_vertex(v); pixel_shader = plain_pixel(v); } }
 technique Cut { pass { vertex_shader = flat_vertex(v); pixel_shader = cut_pixel(v); } }
 technique Tone { pass { vertex_shader = flat_vertex(v); pixel_shader = tone_pixel(v); } }
+technique Emptied { pass { vertex_shader = flat_vertex(v); pixel_shader = emptied_pixel(v); } }
+technique Blurred { pass { vertex_shader = flat_vertex(v); pixel_shader = blurred_pixel(v); } }
+technique Behind { pass { vertex_shader = flat_vertex(v); pixel_shader = behind_pixel(v); } }
 technique Soften { pass { vertex_shader = flat_vertex(v); pixel_shader = soften_pixel(v); } }
 technique Tint { pass { vertex_shader = flat_vertex(v); pixel_shader = tint_pixel(v); } }
 technique Cover { pass { vertex_shader = flat_vertex(v); pixel_shader = cover_pixel(v); } }

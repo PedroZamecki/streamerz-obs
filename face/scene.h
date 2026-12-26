@@ -192,6 +192,17 @@ class Scene
     void set(const char *name, float x, float y, float z, float w4) { keep(name, {{x, y, z, w4}, 4}); }
     void sized(float x, float y) { keep("size", {{x, y}, 2}); }
     void set(const char *name, gs_texture_t *t) { keep(name, {{}, 0, t}); }
+    // All of the current target.
+    void whole(const char *technique, unsigned tw, unsigned th)
+    {
+        sized(float(tw), float(th));
+        for (unsigned k = 0; k < 4; ++k) {
+            float u = float(k & 1), v = float(k >> 1);
+            square.set(k, {u * float(tw), v * float(th), 0}, 0xffffffff, u, v, 0, 0);
+        }
+        gs_vertexbuffer_flush(square.vertices);
+        with(technique, [&] { square.draw(6); });
+    }
     template <typename Draw> void with(const char *technique, Draw &&draw)
     {
         for (auto &[_, v] : values) {
@@ -724,14 +735,44 @@ class Scene
         set("image", image);
         set("tone", t.gray, t.warm, t.contrast, t.bright);
         set("edge", t.edge);
-        auto tw = float(gs_texture_get_width(image)), th = float(gs_texture_get_height(image));
-        sized(tw, th);
-        for (unsigned k = 0; k < 4; ++k) {
-            float u = float(k & 1), v = float(k >> 1);
-            square.set(k, {u * tw, v * th, 0}, 0xffffffff, u, v, 0, 0);
-        }
-        gs_vertexbuffer_flush(square.vertices);
-        with("Tone", [&] { square.draw(6); });
+        whole("Tone", gs_texture_get_width(image), gs_texture_get_height(image));
+    }
+
+    // For what is behind a person (behind.h): the small picture for the model,
+    void shrunk(gs_texture_t *image, unsigned tw, unsigned th)
+    {
+        set("image", image);
+        set("texel", 1 / float(tw), 0, 0, 1 / float(th));
+        whole("Cut", tw, th);
+    }
+    // the room without the people,
+    void emptied(gs_texture_t *image, gs_texture_t *mask, unsigned tw, unsigned th)
+    {
+        set("image", image);
+        set("cover", mask);
+        set("texel", .5f / float(tw), 0, 0, .5f / float(th));
+        whole("Emptied", tw, th);
+    }
+    // the same out of focus, one way at a time,
+    void blurred(gs_texture_t *image, unsigned tw, unsigned th, float across, float down)
+    {
+        set("image", image);
+        set("texel", across, down, 0, 0);
+        whole("Blurred", tw, th);
+    }
+    // and the people in front of it.
+    void behind(gs_texture_t *image, gs_texture_t *copy, gs_texture_t *mask, gs_texture_t *room, const Backdrop &of, unsigned tw, unsigned th)
+    {
+        set("image", image);
+        set("tint", copy);
+        set("cover", mask);
+        set("room", room);
+        set("texel", 1 / 256.f, 1 / 144.f, 0, 0);
+        set("behind", of.clear, of.blur, of.dim, of.gray);
+        whole("Behind", tw, th);
+        // Not ours to keep.
+        for (auto name : {"tint", "cover", "room"})
+            set(name, nullptr);
     }
 
     bool ready() { return prepare(); }

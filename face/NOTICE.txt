@@ -2,10 +2,11 @@ Streamerz face filters for OBS
 The combined plugin is distributed under GPL-3.0-or-later.
 The source code and build instructions accompany the release in streamerz-obs.
 
-The Google MediaPipe face detector, face landmark and face blendshape models and
-the canonical face mesh are licensed under Apache-2.0. Streamerz converted their
-weights to the ncnn layout, reads the detector predictions before reshaping and
-keeps 7 results of the 52 blendshapes.
+The Google MediaPipe face detector, face landmark, face blendshape and selfie
+segmentation models and the canonical face mesh are licensed under Apache-2.0.
+Streamerz converted their weights to the ncnn layout or to 16 bit numbers, reads
+the detector predictions before reshaping and keeps 7 results of the 52
+blendshapes.
 
 ncnn is copyright Tencent and its contributors. Its BSD 3-Clause license and
 the additional notices for code it incorporates follow in the release notices.

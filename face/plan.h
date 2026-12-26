@@ -13,20 +13,23 @@
 
 namespace face
 {
-enum Program : unsigned { FromImage, Points, Around, Each, Light, Told, Turn, Norm, Programs };
+enum Program : unsigned { FromImage, Points, Around, Each, Light, Told, Turn, Norm, Rich, Wide, Mean, Mask, Programs };
 
 struct Step {
-    // Read as uvec4 p[6] by compute.glsl, which names each of them.
+    // Read as uvec4 p[7] by compute.glsl, which names each of them.
     uint32_t in, inW, inH, inS;
     uint32_t out, outW, outH, outS;
     uint32_t size, stride, pad, weights;
     uint32_t bias, act, slope, skip;
     uint32_t skipS, skipHalf, row, skipPlane;
     float scale, shift, rest[2];
+    // What is done to a value as it's read (`none`: nothing), and `skip` added after the curve.
+    uint32_t gain, plus, twice, after;
+    static constexpr uint32_t none = ~0u;
     // By `outS`.
     unsigned groups() const { return (outW * outH + 63) / 64; }
 };
-static_assert(sizeof(Step) == 96);
+static_assert(sizeof(Step) == 112);
 
 struct Job {
     Program program;
@@ -39,6 +42,10 @@ struct Plan {
     std::vector<uint16_t> weights;
     // Places of four numbers that the jobs use for what is on its way.
     unsigned room = 0;
+    bool uses(unsigned program) const
+    {
+        return std::any_of(jobs.begin(), jobs.end(), [&](auto &j) { return j.program == program; });
+    }
 };
 
 // Exact for what the models hold, which was 16 bits wide to begin with.
@@ -77,6 +84,8 @@ struct Builder {
         int in, out, skip = -1;
         unsigned size = 0, stride = 0, pad = 0, weights = 0, bias = 0, slope = 0, act = 0;
         bool half = false;
+        int gain = -1, plus = -1;
+        bool twice = false, after = false;
     };
     Plan &plan;
     const uint8_t *cursor, *end;
@@ -257,7 +266,7 @@ inline void Builder::place(unsigned scratch, unsigned row, float scale, float sh
 {
     for (size_t i = 0; i < made.size(); ++i) {
         tensors[size_t(made[i].out)].made = i;
-        for (int t : {made[i].in, made[i].skip})
+        for (int t : {made[i].in, made[i].skip, made[i].gain, made[i].plus})
             if (t >= 0)
                 tensors[size_t(t)].used = i;
     }
@@ -296,6 +305,9 @@ inline void Builder::place(unsigned scratch, unsigned row, float scale, float sh
                 bad("unexpected face sum");
             s.skip = skip.at, s.skipS = skip.slices(), s.skipHalf = m.half, s.skipPlane = skip.w * skip.h;
         }
+        s.gain = m.gain < 0 ? Step::none : tensors[size_t(m.gain)].at;
+        s.plus = m.plus < 0 ? Step::none : tensors[size_t(m.plus)].at;
+        s.twice = m.twice, s.after = m.after;
         s.row = row, s.scale = scale, s.shift = shift;
         plan.jobs.push_back({m.program, s});
     }
@@ -390,5 +402,28 @@ inline void add_expressions(Plan &plan, const uint32_t *data, size_t bytes, cons
     if (b.cursor != b.end)
         b.bad("long face model");
     b.place(scratch, 0, reach, 1.01327896e-06f);
+}
+
+// The model that tells people from what is behind them: scripts/people_model.py already made its jobs. The answer
+// leaves as a picture, so nothing of it is read back.
+template <size_t T, size_t J, size_t W>
+void add_people(Plan &plan, const int (&tensors)[T][3], const int (&jobs)[J][14], const uint32_t (&weights)[W])
+{
+    unsigned kept = 0;
+    Builder b{plan, nullptr, nullptr, kept, true, {}, {}};
+    for (auto &t : tensors)
+        b.tensor(unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+    const auto fours = b.keep(sizeof(weights) / 8);
+    std::memcpy(plan.weights.data() + size_t(fours) * 4, weights, sizeof(weights));
+    for (auto &j : jobs) {
+        Builder::Made m{Program(j[0]), j[1], j[2], j[6]};
+        m.gain = j[3], m.plus = j[4], m.twice = j[5], m.after = j[7];
+        m.act = unsigned(j[8]), m.size = unsigned(j[9]), m.stride = unsigned(j[10]), m.pad = unsigned(j[11]);
+        m.weights = unsigned(j[12]), m.bias = unsigned(j[13]);
+        b.made.push_back(m);
+    }
+    // The first is the camera's picture and the last the answer.
+    b.tensors.front().fixed = b.tensors.back().fixed = true;
+    b.place(0, 0, 1, 0);
 }
 } // namespace face

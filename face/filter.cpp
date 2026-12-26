@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "capture.h"
 #include "assets.h"
+#include "behind.h"
 #include "inference.h"
 #include "looks.h"
 #include "preview.h"
@@ -71,6 +72,7 @@ struct Filter {
     Result result;
     Capture capture;
     Scene scene;
+    Behind behind;
     gs_texrender_t *full = nullptr, *colored = nullptr;
     // The camera can be two pictures ahead of inference: one for the fence, one for the worker.
     gs_texrender_t *history[2]{};
@@ -100,6 +102,7 @@ struct Filter {
         callbacks.device_loss_release = [](void *data) {
             auto f = static_cast<Filter *>(data);
             f->capture.lost();
+            f->behind.lost();
             f->stamp[0] = f->stamp[1] = f->displayed = 0;
             f->again = true;
         };
@@ -125,6 +128,7 @@ struct Filter {
         shown = {};
         forget_history();
         capture.clear();
+        behind.clear();
         scene.clear();
         gs_texrender_destroy(full);
         gs_texrender_destroy(colored);
@@ -262,8 +266,14 @@ struct Filter {
             gs_projection_pop();
             copying = nullptr;
         };
-        const bool follow = tracks();
-        if ((layers.empty() && !follow) || !target || !parent || !obs_source_showing(parent) || now < retry)
+        // What hides the room never shows it because something else went wrong.
+        const bool hides = std::any_of(layers.begin(), layers.end(), [](auto &l) { return bool(l.look->behind); });
+        auto instead = [&] {
+            if (!hides)
+                plain();
+        };
+        const bool follow = tracks() && now >= retry;
+        if ((layers.empty() && !tracks()) || !target || !parent || !obs_source_showing(parent) || (now < retry && !hides))
             return plain();
         auto tw = camera ? width : obs_source_get_width(target), th = camera ? height : obs_source_get_height(target);
         if (w != tw || h != th) {
@@ -285,6 +295,10 @@ struct Filter {
         if (std::exchange(again, false))
             stop();
 #endif
+#ifdef _WIN32
+        if (follow || hides)
+            watch_device();
+#endif
         if (follow) {
             if (!worker) {
                 try {
@@ -298,16 +312,13 @@ struct Filter {
                     });
                 } catch (...) {
                     fail(now);
-                    return plain();
+                    return instead();
                 }
             }
-#ifdef _WIN32
-            watch_device();
-#endif
             const bool idle = worker->read(result);
             if (result.failed || !capture.poll(*worker, now)) {
                 fail(now);
-                return plain();
+                return instead();
             }
             sample = idle && !capture.staged && now >= capture.next && !capture.waiting();
             if (result.time) {
@@ -337,20 +348,27 @@ struct Filter {
             active = seen;
         else
             edges(seen);
+        if (hides)
+            behind.warm(now);
         Tone tone;
+        Backdrop back;
         bool there = false;
         for (auto &f : shown)
             there |= f.here.value > 0;
         for (auto &l : layers) {
-            if (!l.look->tone)
+            if (!l.look->tone && !l.look->behind)
                 continue;
             auto &fade = tones[l.key];
-            fade.step(!l.left && (l.look->when < 0 || (active >> l.look->when & 1)), dt, .25f);
+            // Starts once the model is there, so that nobody is gone for a moment. It never waits long.
+            const bool ready = !l.look->behind || fade.value > 0 || behind.settled(now);
+            fade.step(ready && !l.left && (l.look->when < 0 || (active >> l.look->when & 1)), dt, .25f);
             float k = fade.soft() * l.options.opacity;
             auto &t = l.look->tone;
             tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
+            auto &b = l.look->behind;
+            back = back.with(b, k);
         }
-        if (!sample && !there && !tone && !hold)
+        if (!sample && !there && !tone && !hold && !back)
             return plain();
         auto image = render(full, w, h, [&] { plain(); });
         bool expressions = (events & ((1u << Count) - 1)) != 0;
@@ -358,21 +376,33 @@ struct Filter {
             expressions |= l.look->expressions();
         if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions, result.rate.target(quality, capture.card && capture.card->ready(), result.calm())))) {
             fail(now);
-            return plain();
+            return instead();
         }
         if (showAt != now)
             image = gs_texrender_get_texture(history[0]);
+        auto raw = image;
         if (tone) {
-            auto raw = image;
             image = render(colored, w, h, [&] { scene.toned(raw, tone); });
             if (!image) {
                 fail(now);
-                return plain();
+                return instead();
+            }
+        }
+        if (back) {
+            image = behind.draw(scene, raw, image, w, h, back, now,
+                                quality == Quality::Lightest ? 15 : quality == Quality::Automatic ? 30 : 60);
+            if (!image) {
+                fail(now);
+                return;
             }
         }
         if (there)
             scene.update(layers, shown, dt);
+        gs_blend_state_push();
+        if (back)
+            gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
         sprite(image, w, h);
+        gs_blend_state_pop();
         if (there)
             scene.draw(image, float(w), float(h), shown, layers, light);
     }
@@ -481,6 +511,10 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
             }
         }
         layer.look = std::make_shared<Look>(read_look(Json::parse(art), layer.options.dye));
+        if (layer.look->behind && !(on_card && Behind::able())) {
+            why = "this graphics card can't tell people from the room";
+            return false;
+        }
         return true;
     } catch (const std::exception &e) {
         why = e.what();

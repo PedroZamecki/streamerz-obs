@@ -25,6 +25,12 @@ of your own in [LOOKS.md](LOOKS.md).
    from two frames ago. The tracker never holds up OBS. If the result is late, the same prediction covers the gap.
 5. The card draws the looks: paint on the skin, bent places, solid shapes with depth of their own, then effects.
 
+What is behind a person (`face/behind.h`) takes another way. A copy of the picture, 256 by 144 points, goes through a
+model that says how much of each point is a person. It runs as compute shaders too, and its answer stays on the card as
+a picture that is used at once, on the same picture of the camera: the outline is never late, no number comes back and
+no thread waits for one. Along the outline each point goes with those near it that have its colour, which makes the
+small mask fit the large picture. The model looks 30 times a second, 15 in Lightest and 60 in Fastest and Glued.
+
 Nothing about a face is saved, logged or sent. Pictures, points and scores stay in memory and are written over by the
 next look. What leaves the module is the name of the camera and one word, as `smile`, and only when asked for. No one
 is recognised, and no age or gender is guessed. `tests/test_face.py` reads the source for all of this.
@@ -45,6 +51,8 @@ its Iris Xe, while other builds ran. Each number is on top of the same camera wi
 | the same, only the drawing: makeup | 0.24 ms | 0.56 ms |
 | the same, sunglasses | 0.48 ms | 0.72 ms |
 | the same, crown, makeup and hearts together | 0.76 ms | 1.04 ms |
+| Processor, only the room behind blurred or taken away | 0.08% | 0.1% |
+| Graphics time in each picture for that | 3.5 ms at a slow clock | 1.5 to 3.7 ms |
 | Late pictures | 0 of 720 | 0 of 1440 |
 | Memory, one look (with the card's) | 40 MiB | 46 to 66 MiB |
 | Memory, those three together | 64 MiB | 88 MiB |
@@ -64,9 +72,9 @@ And on Windows 11 with Direct3D 11, on a Ryzen 5 5500U laptop and the graphics i
 | Late pictures | 0 of 960 | 0 of 1919 |
 | Memory, one look, and those three together | 16 to 21 and 31 MiB (29 and 44 on the processor) | 15 and 31 MiB |
 
-With the models on the processor, held to four of the small cores of the same computer, as a laptop with 4 threads: about 2.1 to 2.5% of 12 threads, which
-is 6 to 8% of four, 15 looks a second and no late picture. When a look costs too much or other programs need the time,
-it looks 15, 10 or 5 times a second, and more again when it can.
+With the models on the processor, held to four of the small cores of the same computer, as a laptop with 4 threads:
+about 2.1 to 2.5% of 12 threads, which is 6 to 8% of four, 15 looks a second and no late picture. When a look costs
+too much or other programs need the time, it looks 15, 10 or 5 times a second, and more again when it can.
 
 The points are 2 to 3 of a 720p picture off the drawn head's (0.12 to 0.15 cm). Most of that is the model: exact points
 given to our part come out 0.3 off when still and 2 when moving fast. Turned by 60 degrees they are 9 off, and with a
@@ -80,11 +88,14 @@ once nothing needs what is there. The model of expressions is only matrices, tur
 one text for both OpenGL and Direct3D. All cameras share the programs and weights, which are made on the tracker's thread
 the first time, and go with the last look.
 
+The model of people is Google's selfie segmenter, landscape. `scripts/people_model.py` makes the same kind of jobs of
+its file while building.
+
 When Windows loses the card (a driver update, a crash of it), all of it is made again on the new one.
 
 ## Building it
 
-Python 3.10, CMake and the two archives named in [face-dependencies.cmake](../scripts/face-dependencies.cmake), which
+Python 3.10, CMake and the three files named in [face-dependencies.cmake](../scripts/face-dependencies.cmake), which
 checks what they contain. Archives that are already in the folder, as `model.zip` and `ncnn.zip`, are not fetched again.
 
 `python3 -P scripts/build-face.py` does all of it. A development build of Streamerz runs it when its Install button is
@@ -119,6 +130,7 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `inference-test moving` | a moving head, two faces, leaving and coming back |
 | `inference-test cost` | what a look costs |
 | `face-test card` | the models on the card say what ncnn says on the processor: points to 0.02 px, expressions to 0.01 |
+| `face-test people` | the person and nothing else, and that the room never shows: without a model, a lost card, hidden and back |
 | `face-test looks 1/3` | each look against `tests/looks.png`, and that bends leave the background alone |
 | `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
 | `face-test long` | memory after thousands of pictures |
@@ -173,8 +185,8 @@ scripts/on-card.sh scripts/face-previews.sh ../streamerz/assets/faces build/face
 
 The module is GPL-3.0-or-later, as this project's GPL-2.0-or-later allows, because the models are Apache-2.0. ncnn is
 BSD-3-Clause. The models are Google's MediaPipe Face Landmarker (the detector, the landmarks, the expressions and the
-face mesh). They are converted at build time by `scripts/face_model.py`, which uses only Python itself. No model is in
-this repository. The looks are drawn here.
+face mesh) and Selfie Segmenter. They are converted at build time by `scripts/face_model.py` and
+`scripts/people_model.py`, which use only Python itself. No model is in this repository. The looks are drawn here.
 
 ### Local tracking comparison
 

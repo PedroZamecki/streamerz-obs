@@ -24,7 +24,7 @@ def main():
     needs = BUILD / "face"
     needs.mkdir(parents=True, exist_ok=True)
     runtime = needs / "runtime/dist/lib/cmake/ncnn"
-    if not (needs / "model/face_landmarks_detector.tflite").is_file() or not (needs / "ncnn").is_dir():
+    if not (needs / "model/selfie_segmenter_landscape.tflite").is_file() or not (needs / "ncnn").is_dir():
         run("cmake", "-P", ROOT / "scripts/face-dependencies.cmake", cwd=needs)
     if not (runtime / "ncnnConfig.cmake").is_file():
         run(sys.executable, "-P", ROOT / "scripts/build-face-runtime.py", "ncnn", "runtime", cwd=needs)

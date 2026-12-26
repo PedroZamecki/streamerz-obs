@@ -4,6 +4,7 @@
 //   looks DIR     saves the pictures
 //   life          off, hidden, bad requests, failures, events, closing in the middle
 //   card          the models on the graphics card say what they say on the processor
+//   people        the model that tells people from what is behind them
 //   long [N]      N pictures, and the memory after them
 //   bench ...     what it costs here (docs/FACE.md)
 //   film OUT 1/3  raw 720p pictures of every look on a moving head
@@ -85,6 +86,17 @@ static std::vector<uint32_t> shrunk(const std::vector<uint32_t> &from)
     return out;
 }
 
+// The model of people, ready before a picture needs it: these tests move the time by hand, faster than it is made.
+static std::shared_ptr<face::Card> people()
+{
+    face::allow_software_card();
+    obs_enter_graphics();
+    auto card = face::Card::shared(face::Card::People);
+    obs_leave_graphics();
+    card->make();
+    return card;
+}
+
 // `share` as 1/3: the first of three parts.
 static void test_looks(const char *share)
 {
@@ -93,6 +105,7 @@ static void test_looks(const char *share)
     scripted();
     open();
     obs_source_inc_showing(camera);
+    auto card = people();
     auto &all = face::gallery();
     const unsigned rows = (unsigned(all.size()) * 2 + across - 1) / across;
     std::vector<uint32_t> sheet(size_t(across) * cell * rows * cell, 0xff000000u);
@@ -633,6 +646,136 @@ static void test_card()
     obs_leave_graphics();
 }
 
+// A whole filter that hides the room. Whatever goes wrong, the room never shows.
+static void test_room(std::shared_ptr<face::Card> &card)
+{
+    using stage::w, stage::h;
+    scripted();
+    open();
+    obs_source_inc_showing(camera);
+    fixture::Head head;
+    head.cy = still_cy;
+    auto raw = pose(head);
+    const size_t nose = size_t(head.cy * float(h)) * w + w / 2, corner = size_t(60) * w + 60;
+    check(says(put("no_room"), "\"ready\"") && !alive, "it needs no face");
+    run(20);
+    auto drawn = frame();
+    check(drawn[nose] == raw[nose] && drawn[corner] == 0 && !alive, "the person as they are, and no room");
+    put("soft_room");
+    run(20);
+    drawn = frame();
+    size_t off = 0;
+    for (size_t i = 0; i < drawn.size(); ++i)
+        off += drawn[i] != raw[i];
+    check(drawn[nose] == raw[nose] && drawn[corner] >> 24 == 255 && off > drawn.size() / 4, "the room out of focus");
+    check(says(ask(R"({"op":"set","layers":[{"look":"no_room"},{"look":"crown"}]})"), "\"ready\""), "with a crown");
+    run(45);
+    drawn = frame();
+    const size_t above = size_t((head.cy * float(h)) - head.scale * 12) * w + w / 2;
+    check(drawn[above] >> 24 == 255 && drawn[corner] == 0 && alive == 1, "the crown isn't part of the room");
+
+    // The card is gone: nobody and nothing, until there is a model again.
+    put("no_room");
+    run(20);
+    auto old = card;
+    card->lost();
+    card = nullptr;
+    auto shows = [&](const std::vector<uint32_t> &p) { return std::count_if(p.begin(), p.end(), [](auto c) { return c != 0; }); };
+    now += 33333333;
+    check(!shows(frame()), "without the model nothing shows");
+    old = nullptr;
+    bool back = false;
+    for (int i = 0; i < 200 && !back; ++i) {
+        now += 33333333;
+        drawn = frame();
+        check(drawn[corner] == 0, "the room stays hidden");
+        back = drawn[nose] == raw[nose];
+        os_sleep_ms(10);
+    }
+    check(back, "and the person is back by themselves");
+    // Off screen and on again.
+    obs_source_dec_showing(camera);
+    now += 1000000000;
+    frame();
+    check(!filter()->full, "hidden, it holds nothing");
+    obs_source_inc_showing(camera);
+    for (int i = 0; i < 20; ++i) {
+        now += 33333333;
+        check(frame()[corner] == 0, "shown again, the room isn't");
+        os_sleep_ms(10);
+    }
+    ask("{\"op\":\"off\"}");
+    check(frame() == raw, "and off, all is as it was");
+    obs_source_dec_showing(camera);
+    // A card that can't refuses, with the reason.
+    face::on_card = false;
+    auto no = put("no_room");
+    check(says(no, "invalid") && says(no, "graphics card"), "refused with the reason");
+    face::on_card = true;
+}
+
+// Who is in the picture, and where: the drawn head, moved about. With a folder, writes what it saw and what it said.
+static void test_people(const char *folder)
+{
+    face::allow_software_card();
+    constexpr unsigned w = face::Card::Cutout::w, h = face::Card::Cutout::h;
+    auto from = os_gettime_ns();
+    auto card = people();
+    if (card->failed()) {
+        printf("  this card can't\n");
+        check(getenv("STREAMERZ_FACE_NO_CARD"), "a card that runs the models");
+        return;
+    }
+    printf("  made in %.0f ms\n", double(os_gettime_ns() - from) / 1e6);
+    check(card->ready(), "the model is on the card");
+    face::Card::Cutout out;
+    for (int n = 0; card->ready() && n < 3; ++n) {
+        fixture::Head head;
+        head.scale = 5.5f;
+        head.cx = .35f + .15f * float(n);
+        head.cy = .5f;
+        head.noise = .02f;
+        auto pixels = head.pixels(w, h);
+        auto data = reinterpret_cast<const uint8_t *>(pixels.data());
+        obs_enter_graphics();
+        auto picture = gs_texture_create(w, h, GS_RGBA_UNORM, 1, &data, 0);
+        from = os_gettime_ns();
+        for (int k = 0; k < 8; ++k)
+            check(card->find(picture, out), "it runs");
+        auto stage = gs_stagesurface_create(w, h, GS_R32F);
+        gs_stage_texture(stage, out.mask);
+        uint8_t *at = nullptr;
+        uint32_t line = 0;
+        std::vector<float> mask(size_t(w) * h);
+        check(gs_stagesurface_map(stage, &at, &line), "and answers");
+        for (unsigned y = 0; at && y < h; ++y)
+            memcpy(mask.data() + size_t(y) * w, at + y * line, w * 4);
+        auto took = double(os_gettime_ns() - from) / 8e6;
+        gs_stagesurface_unmap(stage);
+        gs_stagesurface_destroy(stage);
+        gs_texture_destroy(picture);
+        obs_leave_graphics();
+        auto spot = [&](float x, float y) { return mask[size_t(y * h) * w + size_t(x * w)]; };
+        double sum = 0;
+        for (auto v : mask)
+            sum += v / double(mask.size());
+        printf("  %.1f ms, %.1f%% of the picture is a person: %.3f on the nose, %.3f and %.3f beside\n", took, sum * 100,
+               spot(head.cx, head.cy), spot(.03f, .1f), spot(.97f, .1f));
+        check(spot(head.cx, head.cy) > .95f && spot(.03f, .1f) < .05f && spot(.97f, .1f) < .05f, "the person and nothing else");
+        if (folder) {
+            auto name = std::string(folder) + "/" + std::to_string(n);
+            if (auto f = fopen((name + ".rgba").c_str(), "wb"))
+                fwrite(pixels.data(), 4, pixels.size(), f), fclose(f);
+            if (auto f = fopen((name + ".mask").c_str(), "wb"))
+                fwrite(mask.data(), 4, mask.size(), f), fclose(f);
+        }
+    }
+    obs_enter_graphics();
+    out.clear();
+    obs_leave_graphics();
+    test_room(card);
+}
+
 int main(int argc, char **argv)
 {
     std::string part = argc > 1 ? argv[1] : "";
@@ -649,6 +792,8 @@ int main(int argc, char **argv)
         test_life();
     else if (part == "card")
         test_card();
+    else if (part == "people")
+        test_people(argc > 2 ? argv[2] : nullptr);
     else if (part == "long")
         test_long(argc > 2 ? unsigned(atoi(argv[2])) : 1200);
     else if (part == "previews" && argc > 2)
@@ -659,7 +804,7 @@ int main(int argc, char **argv)
         film(argv[2], one, of);
     }
     else
-        return fprintf(stderr, "looks, life, card, long, bench or film\n"), 2;
+        return fprintf(stderr, "looks, life, card, people, long, bench or film\n"), 2;
     close();
     settle();
     check(!alive, "everything ended");

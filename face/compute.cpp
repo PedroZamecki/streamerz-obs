@@ -2,6 +2,7 @@
 #include "compute.h"
 #include "compute-text.h"
 #include "plan.h"
+#include "people.h"
 #include "weights.h"
 #ifdef _WIN32
 #include <d3dcompiler.h>
@@ -15,21 +16,23 @@ namespace face
 {
 namespace
 {
-constexpr const char *kinds[] = {"IMAGE", "POINTS", "AROUND", "EACH", "LIGHT", "TOLD", "TURN", "NORM"};
+constexpr const char *kinds[] = {"IMAGE", "POINTS", "AROUND", "EACH", "LIGHT", "TOLD", "TURN", "NORM",
+                                 "RICH",  "WIDE",   "MEAN",   "MASK"};
 static_assert(std::size(kinds) == Programs);
 bool software = false; // tests may use a card that isn't one
 } // namespace
 
 void allow_software_card() { software = true; }
 
-std::shared_ptr<Card> Card::shared()
+std::shared_ptr<Card> Card::shared(Kind kind)
 {
-    static std::weak_ptr<Card> current;
+    static std::weak_ptr<Card> all[2];
+    auto &current = all[kind];
     static std::mutex lock;
     std::lock_guard guard(lock);
     auto card = current.lock();
     if (!card || card->failed()) {
-        card = std::make_shared<Card>();
+        card = std::make_shared<Card>(kind);
         current = card;
     }
     return card;
@@ -43,7 +46,9 @@ void Card::make() noexcept
         try {
             auto p = std::make_unique<Plan>();
             unsigned kept = 0;
-            for (unsigned i = 0; i < limit; ++i) {
+            if (kind == People)
+                add_people(*p, people_tensors, people_jobs, people_weights);
+            for (unsigned i = 0; kind == Faces && i < limit; ++i) {
                 const unsigned at = i * Found::face;
                 kept = 0;
                 add(*p, face_landmarks_detector_graph, face_landmarks_detector_weights,
@@ -61,9 +66,10 @@ void Card::make() noexcept
                                 at + Found::scores, Found::all, kept, !i);
                 until[2 * i + 2] = p->jobs.size();
             }
-            add(*p, face_detector_graph, face_detector_weights, sizeof(face_detector_weights), wide_size, 0, 2, -1,
-                {{"score16", Found::score16}, {"score8", Found::score8}, {"box16", Found::box16}, {"box8", Found::box8}},
-                Found::all, kept, true);
+            if (kind == Faces)
+                add(*p, face_detector_graph, face_detector_weights, sizeof(face_detector_weights), wide_size, 0, 2, -1,
+                    {{"score16", Found::score16}, {"score8", Found::score8}, {"box16", Found::box16}, {"box8", Found::box8}},
+                    Found::all, kept, true);
             until.back() = p->jobs.size();
             plan = std::move(p);
             build();
@@ -92,7 +98,7 @@ void check(HRESULT result)
 }
 } // namespace
 
-Card::Card()
+Card::Card(Kind kind) : kind(kind)
 {
     device = gs_get_device_type() == GS_DEVICE_DIRECT3D_11 ? static_cast<ID3D11Device *>(gs_get_device_obj()) : nullptr;
     if (device) {
@@ -121,6 +127,8 @@ bool Card::able()
 void Card::build()
 {
     for (unsigned i = 0; i < Programs; ++i) {
+        if (!plan->uses(i))
+            continue;
         D3D_SHADER_MACRO with[] = {{"HLSL", "1"}, {kinds[i], "1"}, {nullptr, nullptr}};
         ID3DBlob *code = nullptr, *why = nullptr;
         auto result = D3DCompile(compute_text, sizeof(compute_text) - 1, nullptr, with, nullptr, "main", "cs_5_0",
@@ -168,6 +176,72 @@ void Card::clear()
     drop(device);
 }
 
+void Card::dispatch(size_t from, size_t to)
+{
+    unsigned last = Programs;
+    for (size_t i = from; i < to; ++i) {
+        auto &job = plan->jobs[i];
+        if (last != job.program)
+            context->CSSetShader(programs[last = job.program], nullptr, 0);
+        context->CSSetConstantBuffers(0, 1, &steps[i]);
+        context->Dispatch(job.step.groups(), job.step.outS, 1);
+    }
+}
+
+bool Card::find(gs_texture_t *copy, Cutout &out)
+{
+    if (!ready())
+        return false;
+    ID3D11ShaderResourceView *picture = nullptr;
+    auto texture = static_cast<ID3D11Texture2D *>(gs_texture_get_obj(copy));
+    D3D11_SHADER_RESOURCE_VIEW_DESC seen{};
+    seen.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    seen.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    seen.Texture2D.MipLevels = 1;
+    if (!out.mask)
+        out.mask = gs_texture_create(Cutout::w, Cutout::h, GS_R32F, 1, nullptr, 0);
+    if (!out.own) {
+        // OBS's textures can't be written by a compute shader, so this one is, and copied.
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = Cutout::w;
+        desc.Height = Cutout::h;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_R32_FLOAT;
+        desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &out.own)) ||
+            FAILED(device->CreateUnorderedAccessView(out.own, nullptr, &out.view)))
+            return false;
+        const float none[4]{};
+        context->ClearUnorderedAccessViewFloat(out.view, none);
+    }
+    if (!out.mask || FAILED(device->CreateShaderResourceView(texture, &seen, &picture)))
+        return false;
+    ID3D11RenderTargetView *target = nullptr;
+    ID3D11DepthStencilView *depth = nullptr;
+    context->OMGetRenderTargets(1, &target, &depth);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    ID3D11ShaderResourceView *views[] = {weights, picture}, *none[] = {nullptr, nullptr};
+    ID3D11UnorderedAccessView *rooms[] = {work, out.view}, *nowhere[] = {nullptr, nullptr};
+    context->CSSetShaderResources(0, 2, views);
+    context->CSSetUnorderedAccessViews(0, 2, rooms, nullptr);
+    dispatch(0, plan->jobs.size());
+    context->CSSetUnorderedAccessViews(0, 2, nowhere, nullptr);
+    context->CSSetShaderResources(0, 2, none);
+    context->CSSetShader(nullptr, nullptr, 0);
+    context->CopyResource(static_cast<ID3D11Texture2D *>(gs_texture_get_obj(out.mask)), out.own);
+    context->OMSetRenderTargets(1, &target, depth);
+    drop(target);
+    drop(depth);
+    drop(picture);
+    return true;
+}
+
+void Card::Cutout::lost()
+{
+    drop(view);
+    drop(own);
+}
+
 bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
 {
     if (!ready())
@@ -201,16 +275,7 @@ bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
     context->OMSetRenderTargets(0, nullptr, nullptr);
     context->CSSetShaderResources(0, 2, views);
     context->CSSetUnorderedAccessViews(0, 1, &work, nullptr);
-    unsigned last = Programs;
-    auto part = [&](unsigned which) {
-        for (size_t i = until[which]; i < until[which + 1]; ++i) {
-            auto &job = plan->jobs[i];
-            if (last != job.program)
-                context->CSSetShader(programs[last = job.program], nullptr, 0);
-            context->CSSetConstantBuffers(0, 1, &steps[i]);
-            context->Dispatch(job.step.groups(), job.step.outS, 1);
-        }
-    };
+    auto part = [&](unsigned which) { dispatch(until[which], until[which + 1]); };
     for (unsigned i = 0; i < about.faces; ++i)
         if (about.crops[i].side > 0) {
             part(2 * i);
@@ -253,7 +318,7 @@ void Card::Answer::clear()
 
 Card::~Card() { clear(); }
 #else
-Card::Card()
+Card::Card(Kind kind) : kind(kind)
 {
     display = eglGetCurrentDisplay();
     context = eglGetCurrentContext();
@@ -285,17 +350,17 @@ bool Card::able()
 // Works in a context of its own that shares with OBS's, so that OBS goes on drawing meanwhile.
 void Card::build()
 {
-    struct Aside {
+    struct Own {
         EGLDisplay display;
         EGLContext context = EGL_NO_CONTEXT;
-        ~Aside()
+        ~Own()
         {
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if (context != EGL_NO_CONTEXT)
                 eglDestroyContext(display, context);
             eglReleaseThread();
         }
-    } aside{display};
+    } own{display};
     EGLint id = 0, found = 0;
     EGLConfig config = EGL_NO_CONFIG_KHR;
     eglQueryContext(display, context, EGL_CONFIG_ID, &id);
@@ -306,10 +371,12 @@ void Card::build()
     }
     const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 3,
                               EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
-    if (!eglBindAPI(EGL_OPENGL_API) || !(aside.context = eglCreateContext(display, config, context, version)) ||
-        !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, aside.context))
+    if (!eglBindAPI(EGL_OPENGL_API) || !(own.context = eglCreateContext(display, config, context, version)) ||
+        !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, own.context))
         throw std::runtime_error("no context");
     for (unsigned i = 0; i < Programs; ++i) {
+        if (!plan->uses(i))
+            continue;
         const std::string head = std::string("#version 430\n#define ") + kinds[i] + "\n";
         const char *text[] = {head.c_str(), compute_text};
         auto shader = glCreateShader(GL_COMPUTE_SHADER);
@@ -361,29 +428,72 @@ void Card::clear()
     }
 }
 
+namespace
+{
+// OBS remembers its program and textures, so both go back to what they were. It uses no such buffers.
+struct Aside {
+    GLint program = 0, unit = 0;
+    Aside(gs_texture_t *picture, unsigned kept, unsigned room)
+    {
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+        glActiveTexture(GL_TEXTURE15);
+        glBindTexture(GL_TEXTURE_2D, *static_cast<GLuint *>(gs_texture_get_obj(picture)));
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, kept);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, room);
+    }
+    ~Aside()
+    {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GLenum(unit));
+        glUseProgram(GLuint(program));
+    }
+};
+} // namespace
+
+void Card::dispatch(size_t from, size_t to)
+{
+    unsigned last = Programs;
+    for (size_t i = from; i < to; ++i) {
+        auto &job = plan->jobs[i];
+        if (last != job.program)
+            glUseProgram(programs[last = job.program]);
+        glBindBufferRange(GL_UNIFORM_BUFFER, 0, steps, GLintptr(i * stride), sizeof(Step));
+        glDispatchCompute(job.step.groups(), job.step.outS, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    }
+}
+
+bool Card::find(gs_texture_t *copy, Cutout &out)
+{
+    if (!ready())
+        return false;
+    if (!out.mask) {
+        const std::vector<float> none(size_t(Cutout::w) * Cutout::h);
+        auto from = reinterpret_cast<const uint8_t *>(none.data());
+        out.mask = gs_texture_create(Cutout::w, Cutout::h, GS_R32F, 1, &from, 0);
+        if (!out.mask)
+            return false;
+    }
+    Aside aside(copy, kept, room);
+    glBindImageTexture(0, *static_cast<GLuint *>(gs_texture_get_obj(out.mask)), 0, GL_FALSE, 0, GL_READ_WRITE, GL_R32F);
+    dispatch(0, plan->jobs.size());
+    glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+    glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_R32F);
+    return true;
+}
+
+void Card::Cutout::lost() {}
+
 bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
 {
     if (!ready())
         return false;
-    // OBS remembers its program and textures, so both go back to what they were. It uses no such buffers.
-    GLint program = 0, unit = 0;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
-    glActiveTexture(GL_TEXTURE15);
-    glBindTexture(GL_TEXTURE_2D, *static_cast<GLuint *>(gs_texture_get_obj(cuts)));
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, kept);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, room);
-    unsigned last = Programs;
-    auto part = [&](unsigned which) {
-        for (size_t i = until[which]; i < until[which + 1]; ++i) {
-            auto &job = plan->jobs[i];
-            if (last != job.program)
-                glUseProgram(programs[last = job.program]);
-            glBindBufferRange(GL_UNIFORM_BUFFER, 0, steps, GLintptr(i * stride), sizeof(Step));
-            glDispatchCompute(job.step.groups(), job.step.outS, 1);
-            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-        }
-    };
+    Aside aside(cuts, kept, room);
+    auto part = [&](unsigned which) { dispatch(until[which], until[which + 1]); };
     for (unsigned i = 0; i < about.faces; ++i)
         if (about.crops[i].side > 0) {
             part(2 * i);
@@ -406,14 +516,8 @@ bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
     copy(0, about.faces * Found::face);
     if (about.wide.side > 0)
         copy(Found::wide, Found::all);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
-    glBindBufferBase(GL_UNIFORM_BUFFER, 0, 0);
     glBindBuffer(GL_COPY_READ_BUFFER, 0);
     glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GLenum(unit));
-    glUseProgram(GLuint(program));
     return true;
 }
 
@@ -445,6 +549,13 @@ Card::~Card()
     obs_leave_graphics();
 }
 #endif
+
+void Card::Cutout::clear()
+{
+    lost();
+    gs_texture_destroy(mask);
+    mask = nullptr;
+}
 
 void Card::lost()
 {

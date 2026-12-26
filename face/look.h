@@ -85,6 +85,17 @@ struct Tone {
     explicit operator bool() const { return gray || warm || contrast || bright || edge; }
 };
 
+// What happens to all that isn't a person.
+struct Backdrop {
+    float clear = 0, blur = 0, dim = 0, gray = 0;
+    explicit operator bool() const { return clear > 0 || blur > 0 || dim > 0 || gray > 0; }
+    // Of two, the stronger.
+    Backdrop with(const Backdrop &o, float k) const
+    {
+        return {std::max(clear, o.clear * k), std::max(blur, o.blur * k), std::max(dim, o.dim * k), std::max(gray, o.gray * k)};
+    }
+};
+
 // What a person changes on a look.
 struct Options {
     float size = 1, x = 0, y = 0, angle = 0, opacity = 1;
@@ -103,6 +114,7 @@ struct Look {
     std::vector<Bend> bends;
     std::vector<Magic> magic;
     Tone tone;
+    Backdrop behind;
     bool dyes = false;
 
     bool expressions() const
@@ -416,6 +428,8 @@ class Reader
             throw std::runtime_error("too many pieces");
         auto &t = j["tone"];
         look.tone = {t["gray"].num(0, 0, 1), t["warm"].num(0, -1, 1), t["contrast"].num(0, -1, 1), t["bright"].num(0, -1, 1), t["edge"].num(0, 0, 1)};
+        auto &b = j["behind"];
+        look.behind = {b["clear"].num(0, 0, 1), b["blur"].num(0, 0, 1), b["dim"].num(0, 0, 1), b["gray"].num(0, 0, 1)};
         for (auto &c : look.paint)
             if (!c.rgba.empty())
                 c.bleed();
@@ -438,7 +452,7 @@ class Reader
                 cut.draw({line}, true, 0, false, .2f, 0xffffff, 1);
             look.paint[2].without(cut);
         }
-        if (!count && !look.tone)
+        if (!count && !look.tone && !look.behind)
             throw std::runtime_error("an empty look");
     }
 };
