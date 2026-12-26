@@ -9,10 +9,16 @@ of your own in [LOOKS.md](LOOKS.md).
 1. OBS draws the camera. While a look is on and the camera is on screen, the graphics card cuts a square of 256 points
    out of it for each face that is followed, turned so that the eyes are level. Until there is a face it makes a small
    copy of the picture instead, 128 points wide, in turns of the whole and of a part.
-2. The copy is read some pictures later, when the card says it is there. OBS never waits for it.
-3. One thread of low priority runs the models on it: one to find a face, one for its 478 points, and one for its
-   expressions, only when something waits for an expression. Automatic goes up to 60 looks a second when they fit, with the old limit of 20 on four threads or less.
-   Lightest caps this at 10. Fastest and Glued take each available picture up to 60. There is never more than one look under way.
+2. The models run there too, as compute shaders of OBS's own OpenGL 4.3 or Direct3D 11: one to find a face, only when
+   one is looked for, and one for its 478 points. The pictures never leave the card. What comes back, some pictures
+   later, is the numbers that were found (`face/compute.h`). OBS never waits for them.
+3. One thread of low priority turns those numbers into a head, and runs the small model of expressions, only when
+   something waits for an expression. A card that can't (older than OpenGL 4.3, or a renderer that is no card at all)
+   sends the cut-outs back instead, and the same thread runs the models with ncnn on the processor.
+
+   Automatic looks 30 times a second on the card, and 15 while the head is still. On the processor it goes up to 60
+   when they fit, or 20 on four threads or less. Lightest caps this at 10. Fastest and Glued take each available
+   picture up to 60. There is never more than one look under way.
 4. The head's place, turn and speed are kept apart from how the skin moves on it. At each picture of OBS the head is
    moved on to where it is by now. Glued instead keeps two extra camera textures and draws on the picture
    from two frames ago. The tracker never holds up OBS. If the result is late, the same prediction covers the gap.
@@ -32,8 +38,10 @@ its Iris Xe, while other builds ran. Each number is on top of the same camera wi
 
 | | 1280x720 at 30 | 1920x1080 at 60 |
 | --- | --- | --- |
-| Processor, of all 12 threads | 1.5 to 1.8% | 1.2 to 1.3% |
-| Graphics time in each picture, makeup | 0.24 ms | 0.56 ms |
+| Processor, of all 12 threads, models on the card | 0.14 to 0.35% | 0.6% |
+| the same, models on the processor | 1.2 to 1.8% | 1.2 to 3.5% |
+| Graphics time in each picture for the models | 5 ms with the card at its slowest clock, 2 ms at full clock | 3.3 ms |
+| the same, only the drawing: makeup | 0.24 ms | 0.56 ms |
 | the same, sunglasses | 0.48 ms | 0.72 ms |
 | the same, crown, makeup and hearts together | 0.76 ms | 1.04 ms |
 | Late pictures | 0 of 720 | 0 of 1440 |
@@ -59,6 +67,15 @@ it looks 15, 10 or 5 times a second, and more again when it can.
 The points are 2 to 3 of a 720p picture off the drawn head's (0.12 to 0.15 cm). Most of that is the model: exact points
 given to our part come out 0.3 off when still and 2 when moving fast. Turned by 60 degrees they are 9 off, and with a
 hand over the mouth 12.
+
+### Models on the card
+
+`face/plan.h` reads the same ncnn files as the processor's version and makes a list of jobs of them: a convolution, the
+sum after it and its activation are one. Weights are 16 bit numbers, and places in the card's memory are used again
+once nothing needs what is there. `face/compute.glsl` is one text for both OpenGL and Direct3D. All cameras share the
+programs and weights, which are made on the tracker's thread the first time, and go with the last look.
+
+When Windows loses the card (a driver update, a crash of it), all of it is made again on the new one.
 
 ## Building it
 
@@ -96,6 +113,7 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `inference-test still` | 19 kinds of picture (turned, dark, glasses, a hand, far) and 160 without a face |
 | `inference-test moving` | a moving head, two faces, leaving and coming back |
 | `inference-test cost` | what a look costs |
+| `face-test card` | the models on the card say what ncnn says on the processor, to 0.02 px |
 | `face-test looks 1/3` | each look against `tests/looks.png`, and that bends leave the background alone |
 | `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
 | `face-test long` | memory after thousands of pictures |
@@ -130,6 +148,8 @@ It measures the camera alone, then four sets of looks. `bench 1920 1080 60 8 cro
 seconds for each and the looks. *graphics* is the card's time for the camera and its filter in one picture, *late* what
 OBS could not draw in time, *behind* how long after the head the drawing arrives.
 
+With `STREAMERZ_FACE_NO_CARD=1` the models run on the processor, to compare both.
+
 ### Pictures and a film
 
 ```sh
@@ -159,16 +179,11 @@ The initial ramp and periods of holding still affect the observed rate. Peak err
 
 | fps | Mode | Updates/s | Behind (ms) | Mean turn (px) | Peak (px) | Still (px) | Missed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 30 | Before | 15.1 | 23.9 | 8.30 | 35.44 | 0.54 | 0 |
-| 30 | automatic | 17.9 | 20.6 | 7.25 | 35.46 | 0.49 | 0 |
-| 30 | fastest | 30.0 | 14.9 | 5.63 | 24.11 | 0.42 | 0 |
-| 30 | glued | 30.0 | 2.4 | 1.49 | 3.39 | 0.16 | 0 |
-| 60 | Before | 18.7 | 13.9 | 5.00 | 29.78 | 0.22 | 0 |
-| 60 | automatic | 21.9 | 10.7 | 4.06 | 29.78 | 0.17 | 0 |
-| 60 | fastest | 60.0 | 8.8 | 3.70 | 12.33 | 0.12 | 0 |
-| 60 | glued | 60.0 | 3.3 | 1.88 | 3.78 | 0.07 | 0 |
-
-In a separate 1080p sunglasses benchmark, four seconds per setting with camera cost subtracted, Automatic used
-0.69% of 12 threads and 0.668 ms of graphics time at 30 fps (before, 0.64% and 0.662 ms). At 60 fps it used
-1.02% and 0.712 ms (before, 0.88% and 0.683 ms). No late pictures in these samples. The faster tracking costs
-some extra work. These are short runs on this machine, not measurements on a four-thread computer.
+| 30 | automatic, on the processor | 17.9 | 20.6 | 7.25 | 35.46 | 0.49 | 0 |
+| 30 | automatic | 30.0 | 14.9 | 5.61 | 24.13 | 0.42 | 0 |
+| 30 | fastest | 30.0 | 14.9 | 5.63 | 24.12 | 0.42 | 0 |
+| 30 | glued | 30.0 | 2.5 | 1.49 | 3.25 | 0.16 | 0 |
+| 60 | automatic, on the processor | 21.9 | 10.7 | 4.06 | 29.78 | 0.17 | 0 |
+| 60 | automatic | 30.0 | 8.9 | 3.60 | 18.42 | 0.13 | 0 |
+| 60 | fastest | 60.0 | 8.8 | 3.70 | 12.35 | 0.12 | 0 |
+| 60 | glued | 60.0 | 3.3 | 1.88 | 3.77 | 0.07 | 0 |
