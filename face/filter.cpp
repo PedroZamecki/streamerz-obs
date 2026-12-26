@@ -134,6 +134,9 @@ struct Filter {
             if (!l.left && l.end && now >= l.end)
                 l.left = now;
         layers.erase(std::remove_if(layers.begin(), layers.end(), [&](auto &l) { return l.left && now - l.left > 300000000; }), layers.end());
+        // A tone fades by its layer's name: forget those that are gone.
+        for (auto it = tones.begin(); it != tones.end();)
+            it = std::any_of(layers.begin(), layers.end(), [&](auto &l) { return l.key == it->first; }) ? std::next(it) : tones.erase(it);
     }
     bool tracks() const
     {
