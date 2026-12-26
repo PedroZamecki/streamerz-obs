@@ -349,8 +349,12 @@ static void test_life()
     check(tries >= 3 && tries <= 5 && frame() == raw, "waits grow");
     check(says(ask(R"({"op":"status"})"), "retrying"), "says so");
     broken = false;
-    run(30 * 20, false);
-    check(frame() != raw && says(ask(R"({"op":"status"})"), "\"ready\""), "and comes back by itself");
+    // Past the longest wait. Then each picture waits for the card, as this made-up time goes much faster than it.
+    now += 20000000000;
+    run(30);
+    auto back = ask(R"({"op":"status"})");
+    printf("  %u tries, then %s\n", tries.load(), back.c_str());
+    check(says(back, "\"ready\"") && frame() != raw, "and comes back by itself");
 
     // An own picture. One that goes away leaves the rest alone.
     obs_source_info image{};
