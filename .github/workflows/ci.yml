@@ -55,9 +55,29 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
 
+  # The face filters with the real models, on a drawn head.
+  face:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo add-apt-repository -y ppa:obsproject/obs-studio
+          sudo apt-get install -y --no-install-recommends obs-studio libsimde-dev qt6-base-dev libgl-dev libx11-dev libwayland-dev xvfb libgl1-mesa-dri
+      - run: |
+          mkdir -p build/face
+          cd build/face
+          cmake -P ../../scripts/face-dependencies.cmake
+          python3 ../../scripts/build-face-runtime.py ncnn runtime --jobs 4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_FACE=ON -DSTREAMERZ_OBS_TEST=ON "-DSTREAMERZ_FACE_MODELS=$PWD/build/face/model" "-Dncnn_DIR=$PWD/build/face/runtime/dist/lib/cmake/ncnn"
+      - run: cmake --build build --parallel --target streamerz-face tracking-test inference-test face-test
+      - run: xvfb-run -a ctest --test-dir build -R "tracking|inference|face" -j 4 --output-on-failure --timeout 300
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+
   # The one check main requires, so jobs can change without touching the repository's rules.
   ci-ok:
-    needs: [rules, build, package, libobs]
+    needs: [rules, build, package, libobs, face]
     if: always()
     runs-on: ubuntu-latest
     steps:
