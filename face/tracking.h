@@ -273,11 +273,11 @@ struct Motion {
             auto off = raw.origin - expected.origin;
             auto twist = (raw.turn * expected.turn.back()).angles();
             float grown = std::log(raw.scale / expected.scale);
-            float near = pull(off.length() / raw.scale + 8 * std::abs(grown), twist.length() * 5);
-            float learn = near * near / (2 - near);
-            pose.origin = expected.origin + off * near;
-            pose.turn = Turn::from(twist * near) * expected.turn;
-            pose.scale = expected.scale * std::exp(grown * near);
+            float pulled = pull(off.length() / raw.scale + 8 * std::abs(grown), twist.length() * 5);
+            float learn = pulled * pulled / (2 - pulled);
+            pose.origin = expected.origin + off * pulled;
+            pose.turn = Turn::from(twist * pulled) * expected.turn;
+            pose.scale = expected.scale * std::exp(grown * pulled);
             drift = drift + off * (learn / dt);
             spin = spin + twist * (learn / dt);
             growth += grown * learn / dt;

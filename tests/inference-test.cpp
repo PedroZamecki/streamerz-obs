@@ -215,7 +215,7 @@ static void still(Tracker &tracker)
         expect(e < k.most && looks <= 8, k.name);
     }
     // The same head seen through the small picture an earlier version tracked in, for the difference a full cut makes.
-    for (bool small : {true, false}) {
+    for (bool lesser : {true, false}) {
         double e = 0, tremble = 0;
         Point last;
         Follow f{tracker};
@@ -228,7 +228,7 @@ static void still(Tracker &tracker)
         for (unsigned i = 0; i < 16; ++i) {
             auto &h = grains[i];
             Camera camera{1280, 720, noisy.at(i)};
-            if (small) {
+            if (lesser) {
                 Camera thumb{320, 180, std::vector<uint32_t>(320 * 180)};
                 for (unsigned y = 0; y < 180; ++y)
                     for (unsigned x = 0; x < 320; ++x) {
@@ -251,7 +251,7 @@ static void still(Tracker &tracker)
             }
             last = p;
         }
-        printf("%s: features off %.2f px, trembling %.2f px before smoothing\n", small ? "from 320x180" : "cut in full", e, tremble);
+        printf("%s: features off %.2f px, trembling %.2f px before smoothing\n", lesser ? "from 320x180" : "cut in full", e, tremble);
     }
 
     // Pictures without a face.

@@ -358,14 +358,14 @@ struct Head {
                 ellipsoid(body, i ? Point{-5.2f + 1.9f * float(i), -3.6f + .3f * float(i % 3), 11} : Point{2, -9, 10.5f},
                           i ? Point{.95f, 4.6f, 1} : Point{5, 4, 1.4f}, plain(skull * .92f, .1f));
         // Down to the asked size, then what a camera adds: a soft lens, little light and grain.
-        std::vector<Rgb> small(size_t(w) * h);
+        std::vector<Rgb> lesser(size_t(w) * h);
         for (unsigned y = 0; y < H; ++y)
             for (unsigned x = 0; x < W; ++x) {
-                auto &out = small[size_t(y / fine) * w + x / fine];
+                auto &out = lesser[size_t(y / fine) * w + x / fine];
                 out = out + colour[size_t(y) * W + x] * (1.f / float(fine * fine));
             }
         for (int pass = 0; pass < (blur ? 2 : 0); ++pass) {
-            auto from = small;
+            auto from = lesser;
             int reach = blur, dx = pass ? 0 : 1, dy = pass ? 1 : 0;
             for (int y = 0; y < int(h); ++y)
                 for (int x = 0; x < int(w); ++x) {
@@ -373,12 +373,12 @@ struct Head {
                     for (int d = -reach; d <= reach; ++d)
                         sum = sum + from[size_t(std::clamp(y + d * dy, 0, int(h) - 1)) * w +
                                          size_t(std::clamp(x + d * dx, 0, int(w) - 1))];
-                    small[size_t(y) * w + x] = sum * (1.f / float(2 * reach + 1));
+                    lesser[size_t(y) * w + x] = sum * (1.f / float(2 * reach + 1));
                 }
         }
-        std::vector<uint32_t> out(small.size());
+        std::vector<uint32_t> out(lesser.size());
         for (size_t i = 0; i < out.size(); ++i) {
-            auto c = small[i] * light;
+            auto c = lesser[i] * light;
             float g = noise ? (grain(unsigned(i % w), unsigned(i / w), seed) + grain(unsigned(i % w), unsigned(i / w), seed + 77) - 1) * noise : 0;
             auto byte = [&](float v) { return unsigned(std::clamp(v + g, 0.f, 1.f) * 255 + .5f); };
             out[i] = 0xff000000u | byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16;

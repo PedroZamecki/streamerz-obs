@@ -108,7 +108,7 @@ static void test_looks(const char *folder)
             check(says(put(id), "\"ready\""), id.c_str());
             run(45);
             auto drawn = frame();
-            size_t changed = 0, far = 0;
+            size_t changed = 0, away = 0;
             auto json = face::Json::parse(text);
             const bool shape = json["group"].text == "shape";
             for (size_t i = 0; i < drawn.size(); ++i) {
@@ -116,25 +116,25 @@ static void test_looks(const char *folder)
                     continue;
                 ++changed;
                 float x = (float(i % w) - head.cx * float(w)) / head.scale, y = (float(i / w) - head.cy * float(h)) / head.scale;
-                far += x * x + y * y > 20 * 20;
+                away += x * x + y * y > 20 * 20;
             }
-            if (changed < 300 || (shape && far)) {
-                printf("%s: %zu points changed, %zu of them far from the face\n", id.c_str(), changed, far);
+            if (changed < 300 || (shape && away)) {
+                printf("%s: %zu points changed, %zu of them far from the face\n", id.c_str(), changed, away);
                 good = false;
             }
-            auto small = shrunk(drawn);
+            auto lesser = shrunk(drawn);
             unsigned x0 = at % across * cell, y0 = at / across * cell;
             double off = 0;
             unsigned bad = 0;
             for (unsigned y = 0; y < cell; ++y)
                 for (unsigned x = 0; x < cell; ++x) {
                     size_t to = size_t(y0 + y) * across * cell + x0 + x;
-                    sheet[to] = small[y * cell + x];
+                    sheet[to] = lesser[y * cell + x];
                     if (!saved)
                         continue;
                     int most = 0;
                     for (unsigned k = 0; k < 3; ++k) {
-                        int a = small[y * cell + x] >> (8 * k) & 255, b = saved[to * 4 + (format == GS_RGBA ? k : 2 - k)];
+                        int a = lesser[y * cell + x] >> (8 * k) & 255, b = saved[to * 4 + (format == GS_RGBA ? k : 2 - k)];
                         off += std::abs(a - b);
                         most = std::max(most, std::abs(a - b));
                     }

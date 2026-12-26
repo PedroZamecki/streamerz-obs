@@ -62,7 +62,7 @@ struct Fence {
 };
 
 struct Capture {
-    gs_texrender_t *small = nullptr;
+    gs_texrender_t *atlas = nullptr;
     gs_stagesurf_t *stage = nullptr;
     Fence fence;
     Frame about;
@@ -78,7 +78,7 @@ struct Capture {
     {
         fence.clear();
         gs_stagesurface_destroy(stage);
-        gs_texrender_destroy(small);
+        gs_texrender_destroy(atlas);
         *this = {};
     }
     // Asks the card for the places to look at. Its answer is read some picture later.
@@ -116,22 +116,22 @@ struct Capture {
         rows = Frame::rows(faces);
         if (!stage)
             stage = gs_stagesurface_create(crop_size, rows, GS_RGBA);
-        if (!small)
-            small = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-        if (!stage || !small)
+        if (!atlas)
+            atlas = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        if (!stage || !atlas)
             return false;
-        gs_texrender_reset(small);
-        if (!gs_texrender_begin_with_color_space(small, crop_size, rows, GS_CS_SRGB))
+        gs_texrender_reset(atlas);
+        if (!gs_texrender_begin_with_color_space(atlas, crop_size, rows, GS_CS_SRGB))
             return false;
         gs_blend_state_push();
         gs_enable_blending(false);
         gs_ortho(0, crop_size, 0, float(rows), -100, 100);
         const bool cut = scene.cut(image, w, h, about.wide, about.crops, faces);
         gs_blend_state_pop();
-        gs_texrender_end(small);
+        gs_texrender_end(atlas);
         if (!cut)
             return false;
-        gs_stage_texture(stage, gs_texrender_get_texture(small));
+        gs_stage_texture(stage, gs_texrender_get_texture(atlas));
         if (!fence.insert())
             return false;
         staged = now;

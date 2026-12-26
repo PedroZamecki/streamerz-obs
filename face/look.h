@@ -26,11 +26,11 @@ struct Anchor {
     {
         auto p = canonical(i);
         unsigned best = i;
-        float near = 1e9f;
+        float pulled = 1e9f;
         for (unsigned k = 0; k < mesh_points; ++k) {
             auto q = canonical(k) - Point{-p.x, p.y, p.z};
-            if (q.length() < near) {
-                near = q.length();
+            if (q.length() < pulled) {
+                pulled = q.length();
                 best = k;
             }
         }
@@ -420,11 +420,11 @@ class Reader
             auto right = skin({362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398}), left = right;
             for (auto &p : left)
                 p.x = -p.x;
-            Canvas cut(4), small(2);
+            Canvas cut(4), lesser(2);
             for (auto &line : {right, left, skin({78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191})})
-                for (auto c : {&cut, &small})
+                for (auto c : {&cut, &lesser})
                     c->draw({curve(line, true, 3)}, true, 0, false, .12f, 0xffffff, 1);
-            look.paint[0].without(small);
+            look.paint[0].without(lesser);
             look.paint[1].without(cut);
         }
         if (!look.paint[2].rgba.empty()) {
