@@ -126,7 +126,8 @@ float person(float2 uv, float3 c)
 float4 behind_pixel(Placed v) : TARGET
 {
     float4 c = image.Sample(smooth_clamp, v.uv.xy);
-    float a = smoothstep(0.35, 0.8, person(v.uv.xy, c.rgb));
+    // Tighter where nothing is left behind: what stays of the room would show there.
+    float a = smoothstep(0.35 + 0.15 * behind.x, 0.8 + 0.1 * behind.x, person(v.uv.xy, c.rgb));
     float4 soft = room.Sample(smooth_clamp, v.uv.xy);
     float3 back = lerp(c.rgb, soft.rgb / max(soft.a, 0.001), saturate(behind.y * 8.0) * step(0.001, soft.a));
     back = lerp(back, float3(1.0, 1.0, 1.0) * gray(back), behind.w) * (1.0 - behind.z);
