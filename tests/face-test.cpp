@@ -225,6 +225,19 @@ static void test_life()
     }
     check(says(ask(R"({"op":"looks"})"), "shades") && !obs_source_filter_count(camera), "the list needs no filter");
 
+    // Looks on the drawn head: no filter, no thread, and the camera is never asked.
+    {
+        auto plain = ask(R"({"op":"preview"})"), cat = ask(R"({"op":"preview","layers":[{"look":"cat"}]})"),
+             turned = ask(R"({"op":"preview","turn":30,"tilt":-10,"layers":[{"look":"cat"}]})"),
+             kiss = ask(R"({"op":"preview","doing":"kiss","layers":[{"look":"kisses"}]})");
+        check(says(plain, "\"ready\"") && plain.size() > 360 * 360 * 4 && plain.size() < 360 * 360 * 4 + 200, "a picture");
+        check(plain != cat && cat != turned && kiss != ask(R"({"op":"preview","doing":"kiss"})"), "of the look, as asked");
+        check(cat == ask(R"({"op":"preview","layers":[{"look":"cat"}]})"), "the same each time");
+        for (auto bad : {R"({"op":"preview","doing":"sneeze"})", R"({"op":"preview","turn":90})", R"({"op":"preview","layers":[{"look":"nope"}]})"})
+            check(says(ask(bad), "invalid") && says(ask(bad), "why"), "a wrong preview is refused");
+        check(!alive && !obs_source_filter_count(camera), "a preview leaves nothing on");
+    }
+
     // Hidden, then shown.
     check(says(put("cat"), "\"ready\""), "put on");
     run(5, false);
@@ -340,10 +353,12 @@ static void test_life()
     image.type = OBS_SOURCE_TYPE_INPUT;
     image.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
     image.get_name = [](void *) { return "Image"; };
-    image.create = [](obs_data_t *, obs_source_t *s) -> void * { return s; };
-    image.destroy = [](void *) {};
+    static std::atomic<int> opened{0};
+    image.create = [](obs_data_t *, obs_source_t *s) -> void * { return ++opened, s; };
+    image.destroy = [](void *) { --opened; };
     image.get_width = image.get_height = [](void *) { return 64u; };
     image.video_render = [](void *, gs_effect_t *) { face::sprite(picture, 64, 64); };
+    check(says(ask(R"({"op":"set","layers":[{"file":"/dev/null"}]})"), "can't be opened"), "a file that is no picture");
     obs_register_source(&image);
     auto own = obs_source_create(image.id, "Mine", nullptr, nullptr);
     check(says(ask(R"({"op":"set","layers":[{"picture":"Mine","on":"forehead","size":80}]})"), "\"ready\""), "an own picture");
@@ -353,6 +368,21 @@ static void test_life()
     obs_wait_for_destroy_queue();
     run(10);
     check(frame() == raw, "and goes with its source");
+
+    // And a file: OBS opens it, and closes it once it is off.
+    {
+        std::ofstream("face-own.png") << "x";
+        check(says(ask(R"({"op":"set","layers":[{"file":"face-own.png","on":"forehead"}]})"), "\"ready\""), "a picture file");
+        run(30);
+        check(frame() != raw, "is drawn too");
+        status = ask(R"({"op":"status"})");
+        check(says(status, "face-own.png") && says(status, "forehead"), "and told back as asked");
+        ask(R"({"op":"set","layers":[]})");
+        run(15);
+        settle();
+        check(!opened, "and closed");
+        remove("face-own.png");
+    }
 
     // Two faces only when asked.
     fixture::Head left = head, right = head;

@@ -11,11 +11,41 @@ namespace face
 using Weak = std::shared_ptr<obs_weak_source_t>;
 
 // One look a person put on, with their changes. `key` tells it from the others.
+inline void sprite(gs_texture_t *texture, unsigned w, unsigned h)
+{
+    auto effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), texture);
+    while (gs_effect_loop(effect, "Draw"))
+        gs_draw_sprite(texture, 0, w, h);
+}
+// Draws on a texture of its own, empty at first.
+template <typename Draw> gs_texture_t *render(gs_texrender_t *&buffer, unsigned w, unsigned h, Draw &&draw)
+{
+    if (!buffer)
+        buffer = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+    if (!buffer)
+        return nullptr;
+    gs_texrender_reset(buffer);
+    if (!gs_texrender_begin_with_color_space(buffer, w, h, GS_CS_SRGB))
+        return nullptr;
+    vec4 blank{};
+    gs_clear(GS_CLEAR_COLOR, &blank, 0, 0);
+    gs_ortho(0, float(w), 0, float(h), -100, 100);
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+    draw();
+    gs_blend_state_pop();
+    gs_texrender_end(buffer);
+    return gs_texrender_get_texture(buffer);
+}
+
 struct Layer {
     std::string key;
     std::shared_ptr<const Look> look;
     Options options;
-    Weak picture; // an image source of OBS, laid on the anchor
+    Weak picture;                      // an image source of OBS, laid on the anchor
+    std::shared_ptr<obs_source_t> own; // that source, when it was made for a file
+    std::string asked;                 // as it was asked for, to tell it back
     uint64_t end = 0;    // when it goes by itself, or 0
     uint64_t left = 0;   // since when it is on its way out, or 0
 };

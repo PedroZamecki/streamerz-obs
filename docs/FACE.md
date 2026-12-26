@@ -68,7 +68,7 @@ build with `--config Release`.
 
 ## Testing it
 
-There is no camera, no window and no picture of a person in any test. `tests/head.h` draws a head whose points are
+There is no camera, no window and no picture of a person in any test. `face/head.h` draws a head whose points are
 known exactly, for any turn, size, expression, skin and light.
 
 ```sh

@@ -2,6 +2,7 @@
 #include "capture.h"
 #include "inference.h"
 #include "looks.h"
+#include "preview.h"
 #include <obs-websocket-api.h>
 #include <util/platform.h>
 #ifdef __GLIBC__
@@ -38,33 +39,6 @@ struct Told {
     std::atomic<unsigned> costUs{0}, hz{0}, faces{0};
     std::atomic<bool> retrying{false};
 };
-
-inline void sprite(gs_texture_t *texture, unsigned w, unsigned h)
-{
-    auto effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), texture);
-    while (gs_effect_loop(effect, "Draw"))
-        gs_draw_sprite(texture, 0, w, h);
-}
-template <typename Draw> gs_texture_t *render(gs_texrender_t *&buffer, unsigned w, unsigned h, Draw &&draw)
-{
-    if (!buffer)
-        buffer = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-    if (!buffer)
-        return nullptr;
-    gs_texrender_reset(buffer);
-    if (!gs_texrender_begin_with_color_space(buffer, w, h, GS_CS_SRGB))
-        return nullptr;
-    vec4 blank{};
-    gs_clear(GS_CLEAR_COLOR, &blank, 0, 0);
-    gs_ortho(0, float(w), 0, float(h), -100, 100);
-    gs_blend_state_push();
-    gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
-    draw();
-    gs_blend_state_pop();
-    gs_texrender_end(buffer);
-    return gs_texrender_get_texture(buffer);
-}
 
 static void end(void *worker)
 {
@@ -346,6 +320,20 @@ static const std::vector<std::pair<std::string, std::string>> &gallery()
     return all;
 }
 
+// A picture file, opened by OBS's own image source.
+static obs_source_t *image(const std::string &file)
+{
+    auto settings = obs_data_create();
+    obs_data_set_string(settings, "file", file.c_str());
+    auto source = os_file_exists(file.c_str()) ? obs_source_create_private("image_source", "Streamerz face picture", settings) : nullptr;
+    obs_data_release(settings);
+    if (source && !obs_source_get_width(source)) {
+        obs_source_release(source);
+        source = nullptr;
+    }
+    return source;
+}
+
 // Checks a whole layer before anything changes. The reason is for the person who wrote the look.
 static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
 {
@@ -359,22 +347,31 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
     layer.options = {float(size) / 100, float(x) / 100, float(y) / -100, float(angle), float(opacity) / 100,
                      color < 0 ? -1 : int(color >> 16 | (color & 0xff00) | (color & 255) << 16)};
     layer.end = seconds ? clock_ns() + uint64_t(seconds) * 1000000000 : 0;
-    std::string look = obs_data_get_string(in, "look"), art = obs_data_get_string(in, "art"), picture = obs_data_get_string(in, "picture");
+    std::string look = obs_data_get_string(in, "look"), art = obs_data_get_string(in, "art"), picture = obs_data_get_string(in, "picture"),
+                file = obs_data_get_string(in, "file");
     layer.key = obs_data_get_string(in, "key");
-    if (look.empty() + art.empty() + picture.empty() != 2 || layer.key.size() > 64 || art.size() > 65536) {
-        why = "give one of look, art or picture";
+    if (look.empty() + art.empty() + picture.empty() + file.empty() != 3 || layer.key.size() > 64 || art.size() > 65536) {
+        why = "give one of look, art, picture or file";
         return false;
     }
     if (layer.key.empty())
         layer.key = !look.empty() ? look : !art.empty() ? "art" : "picture";
+    layer.asked = obs_data_get_json(in);
     try {
-        if (!picture.empty()) {
-            auto source = obs_get_source_by_name(picture.c_str());
+        if (!picture.empty() || !file.empty()) {
+            auto source = file.empty() ? obs_get_source_by_name(picture.c_str()) : image(file);
             if (source && !strcmp(obs_source_get_unversioned_id(source), "image_source"))
                 layer.picture.reset(obs_source_get_weak_source(source), obs_weak_source_release);
-            obs_source_release(source);
+            if (file.empty())
+                obs_source_release(source);
+            else if (source)
+                // Shown while it is on a face, so that an animated one plays.
+                obs_source_inc_showing(source), layer.own.reset(source, [](obs_source_t *s) {
+                    obs_source_dec_showing(s);
+                    obs_source_release(s);
+                });
             if (!layer.picture) {
-                why = "no image source has that name";
+                why = file.empty() ? "no image source has that name" : "that picture can't be opened";
                 return false;
             }
             auto plain = std::make_shared<Look>();
@@ -448,7 +445,9 @@ static void control(void *data, calldata_t *params)
     }
     auto list = obs_data_array_create();
     for (auto &l : all) {
-        auto item = obs_data_create();
+        auto item = obs_data_create_from_json(l.asked.c_str());
+        if (!item)
+            item = obs_data_create();
         obs_data_set_string(item, "key", l.key.c_str());
         obs_data_set_int(item, "left", l.end ? (long long)((l.end - now + 999999999) / 1000000000) : 0);
         obs_data_array_push_back(list, item);
@@ -497,15 +496,15 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     };
     if (call.op == "looks")
         return list_looks(out);
-    const bool off = call.op == "off", write = call.op == "set" || call.op == "add";
-    if (!off && !write && call.op != "status" && call.op != "remove")
+    const bool off = call.op == "off", write = call.op == "set" || call.op == "add", preview = call.op == "preview";
+    if (!off && !write && !preview && call.op != "status" && call.op != "remove")
         return refuse("invalid", "an unknown op");
     long long faces, events;
     if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
         return refuse("invalid", "a number is out of bounds");
     call.faces = int(faces);
     call.events = int(events);
-    if (write) {
+    if (write || preview) {
         std::string why;
         auto list = obs_data_get_array(in, "layers");
         size_t count = obs_data_array_count(list);
@@ -520,6 +519,23 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         obs_data_array_release(list);
         if (!ok)
             return refuse("invalid", why.empty() ? "too many looks at once" : why.c_str());
+    }
+    if (preview) {
+        long long turn, tilt;
+        Preview shot;
+        shot.head.cy = .56f;
+        if (!number(in, "turn", 0, -45, 45, turn) || !number(in, "tilt", 0, -30, 30, tilt))
+            return refuse("invalid", "a number is out of bounds");
+        if (!shot.doing(obs_data_get_string(in, "doing")))
+            return refuse("invalid", "an unknown expression");
+        shot.head.yaw = float(turn) / 57.29578f;
+        shot.head.roll = float(tilt) / 57.29578f;
+        auto rgb = shot.draw(call.layers);
+        if (rgb.empty())
+            return refuse("failed", "");
+        obs_data_set_int(out, "size", preview_size);
+        obs_data_set_string(out, "rgb", base64(rgb).c_str());
+        return refuse("ready", "");
     }
     auto parent = obs_get_source_by_name(obs_data_get_string(in, "source"));
     if (!camera(parent)) {
