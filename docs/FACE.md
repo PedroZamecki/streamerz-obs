@@ -40,6 +40,17 @@ its Iris Xe, while other builds ran. Each number is on top of the same camera wi
 | Memory, those three together | 64 MiB | 88 MiB |
 | Drawn behind the head | about 10 ms | about 6 ms |
 
+And on Windows 11 with Direct3D 11, on a Ryzen 5 5500U laptop and the graphics inside it:
+
+| | 1280x720 at 30 | 1920x1080 at 60 |
+| --- | --- | --- |
+| Processor, of all 12 threads | 1.2 to 1.5% | 1.5 to 2.1% |
+| Graphics time in each picture, makeup | 0.47 ms | 0.57 ms |
+| the same, sunglasses | 0.60 ms | 0.61 ms |
+| the same, crown, makeup and hearts together | 0.91 ms | 0.96 ms |
+| Late pictures | 0 of 960 | 0 of 1919 |
+| Memory, one look, and those three together | 29 and 44 MiB | 26 and 40 MiB |
+
 Held to four of the small cores of the same computer, as a laptop with 4 threads: about 2.1 to 2.5% of 12 threads, which
 is 6 to 8% of four, 15 looks a second and no late picture. When a look costs too much or other programs need the time,
 it looks 15, 10 or 5 times a second, and more again when it can.
