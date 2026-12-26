@@ -217,9 +217,11 @@ struct Filter {
             auto &m = result.tracks[i];
             auto &f = shown[i];
             const bool here = i < faces && m.serial && now - m.time < 300000000;
-            f.here.step(here, dt, here ? .12f : .18f);
+            f.here.step(here, dt, here ? .12f : .1f);
             f.active = here ? m.active : 0;
             if (!here) {
+                if (!m.serial && f.here.value > 0)
+                    f.pose = m.leave(f.pose, dt);
                 f.serial = 0;
                 continue;
             }

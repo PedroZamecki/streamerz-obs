@@ -343,6 +343,12 @@ struct Motion {
         p.scale *= std::exp(growth * dt);
         return p;
     }
+    // A head that left goes on the way it went, so nothing hangs in the air where it was last seen.
+    Pose leave(Pose from, float dt) const
+    {
+        from.origin = from.origin + drift * dt;
+        return from;
+    }
     Pose head(uint64_t now) const { return ahead(now > time ? float(now - time) * 1e-9f : 0); }
     Point on(unsigned i) const { return {skin[i][0].value, skin[i][1].value, skin[i][2].value}; }
 };

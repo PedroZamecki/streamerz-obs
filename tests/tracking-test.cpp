@@ -69,6 +69,8 @@ int main()
         require(still < .5 && moving < 5, "tremble and lag");
         m.update({}, now);
         require(!m.serial && !m.active, "lost");
+        auto left = m.leave(m.pose, .1f);
+        require((left.origin - m.pose.origin - m.drift * .1f).length() < .01f && m.drift.length() > 20, "goes on the way it went");
         m.update(at(p), now + step);
         require((m.head(now + step).at(m.on(1)) - p.at(canonical(1))).length() < .1f, "found again in one look");
     }
