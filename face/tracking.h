@@ -312,9 +312,10 @@ struct Motion {
     Point on(unsigned i) const { return {skin[i][0].value, skin[i][1].value, skin[i][2].value}; }
 };
 
+// At most 20 times a second: 30 places nothing better and costs twice.
 // How often to look, from what a look costs here: a small share of the processor, less when it is short of time.
 struct Rate {
-    static constexpr unsigned steps[] = {5, 10, 15, 30};
+    static constexpr unsigned steps[] = {5, 10, 15, 20};
     unsigned step = 2, good = 0;
     float took = 0; // mean of `wall`: one slow look says little
     unsigned hz() const { return steps[step]; }

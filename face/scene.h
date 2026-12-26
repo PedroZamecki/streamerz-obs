@@ -381,7 +381,7 @@ class Scene
         y1 = std::min(h, std::ceil(y1));
         if (x1 <= x0 || y1 <= y0)
             return false;
-        float more = std::min(2.f, std::sqrt(2.2e6f / ((x1 - x0) * (y1 - y0))));
+        float more = std::min(2.f, std::sqrt(1.6e6f / ((x1 - x0) * (y1 - y0))));
         auto room = [](float v) { return (unsigned(v) + 255) / 256 * 256; };
         unsigned needW = room((x1 - x0) * more), needH = room((y1 - y0) * more);
         if (needW > solidW || needH > solidH || needW * needH * 3 < solidW * solidH) {

@@ -100,7 +100,7 @@ int main()
     require(r.hz() == 5, "slower");
     for (int i = 0; i < 400; ++i)
         r.sample(4, 5, 8);
-    require(r.hz() == 30, "and faster again");
+    require(r.hz() == 20, "and faster again");
     Rate busy;
     for (int i = 0; i < 100; ++i)
         busy.sample(5, 120, 12);
