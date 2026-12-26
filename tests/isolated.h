@@ -2,8 +2,10 @@
 // libobs alone, with a small picture: no OBS profile, network, recording or stream. Run inside xvfb-run.
 #pragma once
 #include <obs-module.h>
+#ifndef _WIN32
 #include <obs-nix-platform.h>
 #include <X11/Xlib.h>
+#endif
 #include <cstdio>
 #include <cstdlib>
 
@@ -16,18 +18,26 @@ static void check(bool ok, const char *what)
 }
 
 struct Isolated {
+#ifndef _WIN32
     Display *display;
+#endif
     obs_video_info info{};
 
     explicit Isolated(uint32_t rate)
     {
+#ifndef _WIN32
         XInitThreads();
         display = XOpenDisplay(nullptr);
         check(display, "X display");
         obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
         obs_set_nix_platform_display(display);
+#endif
         check(obs_startup("en-US", nullptr, nullptr), "libobs");
+#ifdef _WIN32
+        info.graphics_module = "libobs-d3d11.dll";
+#else
         info.graphics_module = "libobs-opengl.so";
+#endif
         info.fps_num = rate;
         info.fps_den = 1;
         info.base_width = info.output_width = 320;
@@ -39,7 +49,9 @@ struct Isolated {
     {
         obs_wait_for_destroy_queue();
         obs_shutdown();
+#ifndef _WIN32
         XCloseDisplay(display);
+#endif
     }
 
     // As tall as this one is wide.

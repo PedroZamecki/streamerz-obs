@@ -35,3 +35,15 @@ rules are the same in all of them.
 - `component.json` tells Streamerz what a release needs. `SHA256SUMS` lists every file and is signed with the
   Ed25519 key in the `release` environment. Streamerz pins its public half, in `release-key.pub` here.
 - Changing the key needs a Streamerz release that trusts the new one first.
+
+## Optional camera filter
+
+- `streamerz-face` is a separate module and vendor. Keep it out of the ordinary module's
+  sources, build identity, dependencies and downloads. The main module's rules stay in force.
+- Only an applied filter on a visible camera may run one low priority worker. Keep one frame
+  in flight. Never wait for inference or for a graphics fence in the render callback. Queue
+  destruction with OBS, discard stale results and release the worker and textures on hide.
+- Keep camera pixels, coordinates and scores in process memory only. Never write, log, expose
+  or transmit them. Send requested edge names and the OBS source name only.
+- Use the isolated synthetic input in `tests/face-test.cpp`. Never put its scripted tracker in
+  the module. A build without inference must say so before reading any camera.

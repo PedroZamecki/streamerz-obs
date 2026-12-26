@@ -53,3 +53,71 @@ The requests are described in [docs/PROTOCOL.md](docs/PROTOCOL.md). How changes 
 ## License
 
 GPL-2.0-or-later, as OBS Studio. See [LICENSE](LICENSE).
+
+## Optional face filter
+
+The default build makes the ordinary plugin alone. The separate camera plugin requires
+Python 3.10 or newer, the two pinned archives and CMake. Streamerz never needs Python,
+a camera driver of its own or a separate model download at runtime.
+
+The release builder runs the following from a new build directory. The dependency step
+can reuse archives already placed there as `model.zip` and `ncnn.zip`. CMake verifies the
+SHA-256 pins in [face-dependencies.cmake](scripts/face-dependencies.cmake) before extraction.
+
+```sh
+cmake -P ../scripts/face-dependencies.cmake
+python3 ../scripts/build-face-runtime.py ncnn runtime
+cmake -S .. -B . -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_FACE=ON -DSTREAMERZ_OBS_TEST=ON \
+  -DSTREAMERZ_FACE_MODELS="$PWD/model" -DCMAKE_PREFIX_PATH="$PWD/runtime/dist"
+cmake --build . --parallel 4
+./tracking-test
+./inference-test
+env -u WAYLAND_DISPLAY xvfb-run -a ./face-test 60
+env -u WAYLAND_DISPLAY xvfb-run -a ../scripts/face-gallery.sh gallery ./face-test
+```
+
+Use the installed OBS SDK and Qt 6 to run tests. The isolated tests create their own
+synthetic source in libobs. No camera, running OBS, accounts or personal pictures are needed.
+With tests enabled but no models, the standalone rendering test uses scripted landmarks
+and the plugin answers `no_runner` without sampling a picture. Never distribute that build.
+
+To compare Vulkan with CPU inference use a fresh build directory, add `--vulkan` to
+the runtime build and run `inference-test --vulkan` and `face-test 60 --vulkan`.
+On Linux `--system-glslang` selects an existing glslang installation. Check the renderer
+name in the OBS log. Software OpenGL under Xvfb measures CPU rasterization.
+
+On Windows use a developer PowerShell, an OBS SDK with the Direct3D 11 module, and Qt 6.
+Put the OBS bin directory on PATH and add the SDK and Qt installation prefixes to
+CMAKE_PREFIX_PATH. From a fresh subdirectory of the repository run the following.
+
+```powershell
+cmake -P ../scripts/face-dependencies.cmake
+python ../scripts/build-face-runtime.py ncnn runtime
+cmake -S .. -B . -A x64 -DSTREAMERZ_FACE=ON -DSTREAMERZ_OBS_TEST=ON "-DSTREAMERZ_FACE_MODELS=$PWD/model" "-Dncnn_DIR=$PWD/runtime/dist/lib/cmake/ncnn"
+cmake --build . --config Release --parallel 4
+./Release/tracking-test.exe
+./Release/inference-test.exe
+New-Item -ItemType Directory -Force gallery
+$env:FACE_PICTURES = (Resolve-Path gallery).Path
+./Release/face-test.exe 60
+```
+
+The benchmark splits its time between the unchanged source and three stacked effects at
+1280 by 720 and 30 fps. CPU is a percentage of all logical processors. It reports RSS,
+submission and sampled GPU time, deadline misses, lagged OBS frames and, with a model,
+time from capture to inference. Pass 14400 for two hours per case. The renderer compares
+tile differences against saved references to allow small rasterization differences. For a
+reviewed artwork change, set FACE_PICTURES to an empty directory and run face-test, then
+run `python3 scripts/face-reference.py DIRECTORY > tests/gallery.inc` on the 720p RGBA files.
+The gallery script needs FFmpeg.
+
+### Licensing and reproducibility
+
+The combined optional plugin uses GPL-3.0-or-later, available under this project's
+GPL-2.0-or-later terms. The [model license](https://github.com/google-ai-edge/mediapipe-samples/issues/407)
+is Apache-2.0, [compatible with GPLv3](https://www.apache.org/licenses/GPL-compatibility.html).
+The pinned ncnn source contains its BSD-3-Clause license and third-party notices in LICENSE.txt.
+The CPU release includes those notices with the two licenses and the model modification notice.
+No model, compiled runner or converted weights are committed. Conversion reads only the two
+pinned TFLite graphs, with the Python standard library. It omits the separate blendshape
+model. Mouth opening, brow height, smile and blink use ratios of geometric distances.
