@@ -40,6 +40,7 @@ struct Frame {
     uint64_t time = 0;
     unsigned w = 0, h = 0, faces = 1;
     bool expressions = false;
+    unsigned smoothing = 50;
     Crop wide;
     std::array<Crop, limit> crops{};
     std::vector<uint8_t> pixels;
@@ -54,6 +55,13 @@ struct Found {
     static constexpr unsigned presence = (points * 3 + 3) / 4, light = presence + 1, scores = light + 1, face = scores + 13, wide = limit * face,
                               score16 = wide, score8 = score16 + 256, box16 = score8 + 128, box8 = box16 + 2048,
                               all = box8 + 1536;
+    // No points for a missing crop, and no expression scores unless requested.
+    template<class Copy> static void each(const Frame &frame, Copy copy)
+    {
+        for (unsigned i = 0; i < frame.faces; ++i)
+            if (frame.crops[i].side > 0)
+                copy(i * face, i * face + (frame.expressions ? face : scores));
+    }
 };
 
 // The points the expression model was trained on, in its order.
@@ -262,7 +270,7 @@ struct Motion {
     float growth = 0;
     std::array<std::array<Euro, 3>, points> skin{};
 
-    void update(const Face &next, uint64_t now)
+    void update(const Face &next, uint64_t now, unsigned smoothing = 50)
     {
         unsigned before = active;
         float dt = float(now - time) * 1e-9f;
@@ -287,8 +295,9 @@ struct Motion {
         } else {
             // From where the last speed says it should be by now, towards where it is.
             auto expected = ahead(dt);
+            auto response = 50.f / std::max(1u, smoothing);
             auto pull = [&](float cm, float turned) {
-                return 1 - std::exp(-dt * (14 + 80 * cm + 105 * turned));
+                return 1 - std::exp(-dt * response * (14 + 80 * cm + 105 * turned));
             };
             auto off = raw.origin - expected.origin;
             auto twist = (raw.turn * expected.turn.back()).angles();
@@ -305,7 +314,7 @@ struct Motion {
                 auto p = raw.local(next.at[i]);
                 float v[]{p.x, p.y, p.z};
                 for (int k = 0; k < 3; ++k)
-                    skin[i][k].step(v[k], dt, 1.f, .9f, 2.f);
+                    skin[i][k].step(v[k], dt, response, .9f * response, 2.f);
             }
         }
         scores = next.scores;

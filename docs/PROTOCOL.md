@@ -178,7 +178,9 @@ collection.
 | op | fields | does |
 | --- | --- | --- |
 | looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
-| status | source | what is on |
+| status | source | what is on, and how the camera does |
+| watch | source | counts the camera's pictures for 4 seconds, also with nothing on it. Ask `status` after 2 |
+| catch_up | source | drops the pictures that wait in OBS, once. The camera stays buffered or not, as it was |
 | set | source, layers, faces, events, quality | puts these on in place of all others |
 | add | source, layers, quality | puts these on too. One with the same key takes its place |
 | remove | source, key | takes one off |
@@ -218,11 +220,23 @@ the source and the copy emits no events.
 `faces` is how many to follow, 1 to 3. `events` adds up what to tell: 1 `mouth`, 2 `brows`, 4 `smile`, 8 `blink`,
 16 `wink_left`, 32 `wink_right`, 64 `kiss`, 128 `found`, 256 `lost`. `faces` and `events` stay as they are when left out.
 
-`quality` stays as it is when left out. The choices are `automatic` (the default, follows the available processor
-time), `lightest` (at most 10 looks per second), `fastest` (up to 60) and `glued` (the same, showing the camera two
-pictures later to line up with the result). Status includes `quality`, the target `rate` and the actual picture delay
-`delayMs` in milliseconds. It is zero without delayed pictures. The delay affects video only. At 30 fps allow 67 ms,
-at 60 fps allow 33 ms. A slow tracker can still fall behind.
+`quality` stays as it is when left out: `automatic` (the default), `lightest` (at most 10 looks per second), `fastest`
+(up to 60, and the camera is never delayed) or `glued` (up to 60, delayed when it has to be). In all but `lightest` a
+look is drawn on the picture its head was found in, when the card is quick enough ([FACE.md](FACE.md)). A source that
+draws its own pictures is shown two later in `glued`.
+
+`set` and `add` also take these, which stay until they are changed or the filter goes:
+
+- `maxDelayMs` (0 to 200, 50 at first): the longest the camera may be shown later. Whole pictures of OBS, two at most.
+- `smoothing` (0 to 100, 50 at first).
+- `micUuid`: the id of the microphone that waits as long as the camera, or empty for none. Its settings are not changed.
+- `catchUp`: true drops the waiting pictures by itself when the camera got 0.15 seconds behind.
+
+The answer says `quality`, the `rate` it looks at, `delayMs` (how much later the camera is shown now) and `mic`: `on`,
+`off`, or `missing` when there is no such microphone or another camera has it. A look goes on without it. Once a second was counted there are
+also `cameraFps` (different pictures shown in a second), `obsFps`, `ageMs` (how far behind they are), `ageKnown` (false when
+the camera was open before anyone counted, and only what was added since is known), `late` (pictures OBS itself was too
+late for in that second). `caughtMs` is what the last catching up dropped.
 
 `preview` changes nothing and needs no camera. `turn` (-45 to 45) and `tilt` (-30 to 30) are degrees, `doing` names
 expressions with commas between them (the names of the events). The answer has `size` and `rgb`: a square picture of that

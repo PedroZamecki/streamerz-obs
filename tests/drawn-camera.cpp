@@ -2,6 +2,7 @@
 // A plugin for OBS with a camera that shows the drawn head, for tests in a whole OBS of their own: no device is ever
 // opened. In 8 seconds the head sways, smiles, goes away and comes back. Built only with STREAMERZ_OBS_TEST.
 #include "head.h"
+#include "async.h"
 #include <atomic>
 #include <chrono>
 #include <obs-module.h>
@@ -33,15 +34,7 @@ struct Camera {
                 auto &pixels = pictures[i % count];
                 if (pixels.empty())
                     pixels = heads[i % count].pixels(width, height);
-                obs_source_frame frame{};
-                frame.data[0] = reinterpret_cast<uint8_t *>(pixels.data());
-                frame.linesize[0] = width * 4;
-                frame.width = width;
-                frame.height = height;
-                frame.format = VIDEO_FORMAT_RGBA;
-                frame.full_range = true;
-                frame.timestamp = os_gettime_ns();
-                obs_source_output_video(source, &frame);
+                deliver(source, width, height, pixels.data(), os_gettime_ns());
                 std::this_thread::sleep_for(std::chrono::milliseconds(1000 / rate));
             }
         });

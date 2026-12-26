@@ -30,7 +30,7 @@ class Face(unittest.TestCase):
         text = (ROOT/'face/filter.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
-                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'faces', 'size', 'rgb'})
+                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'ageMs', 'ageKnown', 'cameraFps', 'cameraTiming', 'caughtMs', 'late', 'mic', 'obsFps', 'faces', 'size', 'rgb'})
         # The one picture in an answer is of the drawn head: what makes it can't reach a source of OBS, and an
         # answer with it is given before any camera is looked for.
         shot = (ROOT/'face/preview.h').read_text(encoding='utf-8')
@@ -56,7 +56,7 @@ class Face(unittest.TestCase):
         listed = {line.split()[0] for line in (ROOT/'src/obs.def').read_text(encoding='utf-8').splitlines() if line.strip()}
         # Made in the headers of OBS, or by the module itself.
         inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set'
-        used = set().union(*(re.findall(r'\b((?:os|gs|obs|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
+        used = set().union(*(re.findall(r'\b((?:os|gs|obs|audio_output|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
         self.assertEqual([name for name in sorted(used - listed) if not re.fullmatch(inline, name)], [])
 
     def test_every_look_is_its_file(self):

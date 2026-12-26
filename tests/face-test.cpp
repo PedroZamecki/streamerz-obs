@@ -221,8 +221,63 @@ static void test_life()
     auto raw = pose(head);
     check(frame() == raw && !obs_source_filter_count(camera), "nothing on the camera");
 
+    check(says(ask(R"({"op":"watch"})"), "\"ready\"") && obs_source_filter_count(camera) == 1, "a look at the camera itself");
+    frame();
+    now += 2000000000ull;
+    frame();
+    check(says(ask(R"({"op":"status"})"), "cameraFps") && !alive, "its numbers, and no thread");
+    now += 2500000000ull;
+    frame();
+    check(!obs_source_filter_count(camera), "it goes by itself");
+    check(says(ask(R"({"op":"add","micUuid":"none such","layers":[]})"), "missing"), "a microphone that is gone stops nothing");
+    obs_source_info audio{};
+    audio.id = "test_microphone";
+    audio.type = OBS_SOURCE_TYPE_INPUT;
+    audio.output_flags = OBS_SOURCE_AUDIO;
+    audio.get_name = [](void *) { return "Synthetic sound"; };
+    audio.create = [](obs_data_t *, obs_source_t *s) -> void * { return s; };
+    audio.destroy = [](void *) {};
+    obs_register_source(&audio);
+    auto mic = obs_source_create(audio.id, "Mic", nullptr, nullptr);
+    std::string uuid = obs_source_get_uuid(mic);
+    auto pair = R"({"op":"add","layers":[],"micUuid":")" + uuid + R"("})";
+    // Its own tick takes it off, a moment later.
+    auto filters = [&](size_t want) {
+        for (int i = 0; i < 100 && obs_source_filter_count(mic) != want; ++i)
+            os_sleep_ms(10);
+        obs_wait_for_destroy_queue();
+        return obs_source_filter_count(mic) == want;
+    };
+    check(says(ask(pair), "\"on\"") && filters(1), "a filter on the microphone");
+    obs_source_set_name(mic, "Renamed");
+    check(says(ask(pair), "\"on\"") && filters(1), "a renamed microphone is the same one");
+    {
+        // OBS saves which filters a source has. What a crash leaves in a collection takes itself off.
+        auto saved = obs_save_source(mic);
+        check(!obs_data_get_int(saved, "sync"), "no offset is saved");
+        obs_data_set_string(saved, "name", "From a crash");
+        obs_data_erase(saved, "uuid");
+        auto old = obs_load_source(saved);
+        obs_data_release(saved);
+        check(old, "loaded again");
+        std::swap(mic, old);
+        check(filters(0), "what a crash left behind goes by itself");
+        std::swap(mic, old);
+        obs_source_release(old);
+    }
+    ask(R"({"op":"off"})");
+    check(says(ask(pair), "\"on\"") && filters(1), "off, and at once on again");
+    ask(R"({"op":"off"})");
+    check(filters(0) && !obs_source_get_sync_offset(mic), "off leaves the microphone as it was");
+    check(says(ask(pair), "\"on\"") && filters(1), "on again");
+    obs_source_release(mic);
+    obs_wait_for_destroy_queue();
+    check(says(ask(R"({"op":"status"})"), "missing") && says(ask(pair), "missing"), "a removed microphone");
+    ask(R"({"op":"off"})");
+    obs_wait_for_destroy_queue();
+
     // What can't be done is refused whole, with a reason, and changes nothing.
-    for (auto bad : {R"({"op":"dance"})", R"({"op":"set","layers":[{"look":"no such"}]})", R"({"op":"set","layers":[{}]})",
+    for (auto bad : {R"({"op":"set","maxDelayMs":201})", R"({"op":"set","smoothing":101})", R"({"op":"dance"})", R"({"op":"set","layers":[{"look":"no such"}]})", R"({"op":"set","layers":[{}]})",
                      R"({"op":"set","layers":[{"look":"cat","art":"{}"}]})", R"({"op":"set","layers":[{"look":"cat","size":9000}]})",
                      R"({"op":"set","layers":[{"look":"cat"},{"picture":"Camera"}]})", R"({"op":"set","faces":9,"layers":[]})",
                      R"({"op":"set","layers":[{"art":"{"}]})", R"({"op":"set","layers":[{"art":"{\"parts\":[]}"}]})",
@@ -539,6 +594,8 @@ static void test_long(unsigned pictures)
 #include "bench.h"
 #include "author.h"
 #include "latency.h"
+#include "camera.h"
+#include "sync.h"
 
 // One small picture of each look, for a gallery.
 static void draw_previews(const std::string &folder)
@@ -790,8 +847,12 @@ int main(int argc, char **argv)
     face::on_card = !getenv("STREAMERZ_FACE_NO_CARD");
     if (part == "check" || part == "render")
         return author(argc, argv);
+    if (part == "cameras")
+        return argc > 2 ? cameras::hiccup() : cameras::soak();
+    if (part == "sync")
+        return in_step::test();
     if (part == "latency" && argc >= 3)
-        return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic");
+        return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic", argc > 4 ? unsigned(atoi(argv[4])) : 0);
     if (part == "bench")
         return bench(argc - 2, argv + 2);
     Isolated obs(30);

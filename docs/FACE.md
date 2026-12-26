@@ -11,8 +11,8 @@ of your own in [LOOKS.md](LOOKS.md).
    copy of the picture instead, 128 points wide, in turns of the whole and of a part.
 2. The models run there too, as compute shaders of OBS's own OpenGL 4.3 or Direct3D 11: one to find a face, only when
    one is looked for, one for its 478 points, and one for its expressions, only when something waits for one. The
-   pictures never leave the card. What comes back, some pictures later, is the numbers that were found
-   (`face/compute.h`). OBS never waits for them.
+   pictures never leave the card. What comes back is the numbers of the places that were looked at, and nothing else
+   (`face/compute.h`). OBS waits for them only within the limit below.
 3. One thread of low priority turns those numbers into a head. A card that can't (older than OpenGL 4.3, or a renderer
    that is no card at all) sends the cut-outs back instead, and the same thread runs the models with ncnn on the
    processor.
@@ -20,9 +20,9 @@ of your own in [LOOKS.md](LOOKS.md).
    Automatic looks 30 times a second on the card, and 15 while the head is still. On the processor it goes up to 60
    when they fit, or 20 on four threads or less. Lightest caps this at 10. Fastest and Glued take each available
    picture up to 60. There is never more than one look under way.
-4. The head's place, turn and speed are kept apart from how the skin moves on it. At each picture of OBS the head is
-   moved on to where it is by now. Glued instead keeps two extra camera textures and draws on the picture
-   from two frames ago. The tracker never holds up OBS. If the result is late, the same prediction covers the gap.
+4. A head belongs to the picture it was found in, never to the clock: OBS shows a picture of a webcam several times,
+   unevenly, and when it is already old. Usually the answer comes while OBS still draws that same picture, and nothing
+   is delayed. When it keeps coming too late, the camera is shown one picture later ([below](#on-the-face-and-in-time)).
 5. The card draws the looks: paint on the skin, bent places, solid shapes with depth of their own, then effects.
 
 What is behind a person (`face/behind.h`) takes another way. A copy of the picture, 256 by 144 points, goes through a
@@ -134,6 +134,10 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `face-test looks 1/3` | each look against `tests/looks.png`, and that bends leave the background alone |
 | `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
 | `face-test long` | memory after thousands of pictures |
+| `face-test latency 30 automatic 24` | how far a look is from the face, on a camera of 24 pictures a second and an OBS of 30 |
+| `face-test sync` | the sound against the picture while the camera is held back, and that nothing clicks |
+| `face-test cameras` | ten minutes of a camera with hiccups, buffered or not, with and without the filter |
+| `face-test cameras hiccup` | staying behind, seeing it, and catching up by hand and by itself |
 
 `scripts/on-card.sh CMD` runs a test on the real graphics card, under a compositor without a screen (it needs sway).
 
@@ -188,10 +192,10 @@ BSD-3-Clause. The models are Google's MediaPipe Face Landmarker (the detector, t
 face mesh) and Selfie Segmenter. They are converted at build time by `scripts/face_model.py` and
 `scripts/people_model.py`, which use only Python itself. No model is in this repository. The looks are drawn here.
 
-### Local tracking comparison
+### Earlier local tracking comparison (synchronous input)
 
 With one drawn head on Intel Iris Xe, each 8.5 second run measured the nose relative to the displayed camera
-picture. Glued adds two frames of video delay (67 ms at 30 fps and 33 ms at 60 fps). The other modes add none.
+picture. Glued added two frames of video delay then (67 ms at 30 fps and 33 ms at 60 fps). The other modes added none.
 The initial ramp and periods of holding still affect the observed rate. Peak error includes sudden starts.
 
 | fps | Mode | Updates/s | Behind (ms) | Mean turn (px) | Peak (px) | Still (px) | Missed |
@@ -232,3 +236,102 @@ paths with the same prefix. Each sample had 0 late frames out of 180. These are 
 | Petal | 0.41% | 5.142 ms |
 | Corona | 0.49% | 5.630 ms |
 | Ember | 0.09% | 0.724 ms |
+
+## On the face, and in time
+
+A webcam gives its pictures when it likes, and OBS shows the one it picked, often twice. `filter_video` is where OBS
+says which one that is. It is only read there: `obs_source_get_frame` would take the picture away from the camera.
+
+`face/pace.h` decides how a head and its picture come together:
+
+- The answer about a new picture is waited for, and the look drawn on that very picture. The wait for the card and the
+  worker has one limit together: 10 ms, a third of a picture, or 60% of OBS's time for it, whichever ends first. The
+  graphics thread sleeps meanwhile.
+- When six answers in a row are too late, or more than a third of them for longer, the camera is shown one picture
+  later, and its head is there by then. Two pictures only when one isn't enough and the longest delay allows it. One
+  picture in 15 still finds out whether the wait would do again. After 15 good ones the delay ends, and each time it
+  had to come back it stays twice as long.
+- Where no delay is allowed, the head is moved on from the last answer to the picture that is shown, and nobody waits.
+- After the last look the delay stays for a minute, so looks that come and go don't move the camera each time.
+
+The delay is always whole pictures of OBS, so it is the same however unevenly the camera's come. The microphone waits
+exactly as long (`face/microphone.h`): a small filter keeps its last samples and gives them later. Changing the times
+of the sound instead does nothing: libobs smooths away what is under 70 ms. The microphone's own sync offset is never
+touched, since OBS saves it and a crash would leave it wrong. A new delay is faded to in 20 ms. The filter takes itself
+off when the camera lets go of it, and also when a crash left it in a scene collection.
+
+A drawn head turns 37 degrees each way at 640 by 480, with grain, blur, jitter and pictures that come in bursts, on an
+OBS of 30 pictures a second. The nose against the head in the picture that is shown, on the Iris Xe:
+
+| The camera gives | before | `automatic` now | `glued` now |
+| --- | --- | --- | --- |
+| 30 a second | 10.8 px | 1.4 px | 1.4 px |
+| 24 a second | 8.9 px | 1.3 px | 1.3 px |
+| 20 a second | 10.6 px | 1.4 px | 1.4 px |
+| 15 a second | 15.2 px | 1.3 to 1.8 px | 1.3 px |
+
+That is the middle of a fast turn. No picture was late in any of them. Most runs held nothing back. Beside a build that
+took the whole processor some held the camera back for one picture, and one for two. `fastest`, which
+never delays: 1.3 px at 30 a second. `lightest` looks ten times a second and slips as before: 10.8 px. In Streamerz these
+modes read Automatic, Always exact, Never delay and Lightest.
+
+The sound against the picture (`face-test sync`, a camera that flashes when the microphone beeps, both measured where
+OBS hands them to an encoder):
+
+| The camera is held back | the sound moved, with changed times | the sound moved, with this filter |
+| --- | --- | --- |
+| 0 ms | 0.0 ms | 0.0 ms |
+| 33 ms | 33.3 ms too early | 0.0 ms |
+| 67 ms | | 0.0 ms |
+
+## A camera that gets slow
+
+Two causes were found, and neither is the filter:
+
+- In a dark room a webcam may take fewer pictures, to have more light in each. The Linux driver turns that on by itself
+  (`exposure_dynamic_framerate`). Only the driver can turn it off: that is in Streamerz, not here.
+- OBS plays the pictures of a camera that is buffered, as they are by default, by their own times. After a hiccup of
+  0.4 seconds it shows the camera 0.47 seconds late, for as long as the camera is open, with and without this filter.
+  Hiding the camera or turning it off and on changes nothing. Ten minutes with a hiccup every 30 seconds:
+
+| Camera | behind at first | behind after ten minutes |
+| --- | --- | --- |
+| buffered, no filter | under 70 ms | 466 ms |
+| buffered, with a look | under 70 ms | 466 ms |
+| not buffered, no filter | under 70 ms | 33 ms |
+| not buffered, with a look | under 70 ms | 33 ms |
+
+`face/watch.h` counts the pictures and sees how far behind they get, in OBS's own tick. Catching up makes the camera
+unbuffered for one picture, which drops all that waits, and then buffered as before: its pictures stay even, and nothing
+is saved. Many cameras count from when they were opened, so what they were behind before anyone looked can't be known:
+the answer says so (`ageKnown`), and catching up tells how much it dropped.
+
+### On Windows, without a camera
+
+Build with `-DSTREAMERZ_OBS_TEST=ON` as above, then put `face-test.exe` in a folder of its own beside the `bin` and
+`data` folders of an unpacked OBS. It uses libobs and Direct3D 11 only: the OBS program never starts, and no camera,
+profile or microphone is opened.
+
+```powershell
+$kit = "C:\Tests\StreamerzTiming"
+$env:APPDATA = "$kit\profile"
+$env:LOCALAPPDATA = "$kit\local"
+$env:USERPROFILE = "$kit\home"
+New-Item -ItemType Directory -Force $env:APPDATA,$env:LOCALAPPDATA,$env:USERPROFILE | Out-Null
+Set-Location "$kit\bin\64bit"
+$env:PATH = "$PWD;$env:PATH"
+foreach ($mode in "automatic","fastest","glued") {
+  foreach ($rate in 30,24,20,15) {
+    & "$kit\face-test.exe" latency 30 $mode $rate
+    if ($LASTEXITCODE) { throw "Latency test failed" }
+  }
+}
+foreach ($part in "sync","cameras","life") {
+  & "$kit\face-test.exe" $part
+  if ($LASTEXITCODE) { throw "$part failed" }
+}
+& "$kit\face-test.exe" cameras hiccup
+if ($LASTEXITCODE) { throw "Hiccup test failed" }
+& "$kit\face-test.exe" bench 640 480 30 5 cat
+if ($LASTEXITCODE) { throw "Benchmark failed" }
+```
