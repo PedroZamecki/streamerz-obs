@@ -54,14 +54,17 @@ And on Windows 11 with Direct3D 11, on a Ryzen 5 5500U laptop and the graphics i
 
 | | 1280x720 at 30 | 1920x1080 at 60 |
 | --- | --- | --- |
-| Processor, of all 12 threads | 1.2 to 1.5% | 1.5 to 2.1% |
-| Graphics time in each picture, makeup | 0.47 ms | 0.57 ms |
+| Processor, of all 12 threads, models on the card | 0.1% | 0.3 to 0.6% |
+| the same with expressions | 0.14% | |
+| the same, models on the processor | 1.1 to 1.5% | 1.4 to 2.1% |
+| Graphics time in each picture for the models | 3 ms, and 0.5 ms more for expressions | 0.6 to 3 ms, by the card's clock |
+| the same, only the drawing: makeup | 0.47 ms | 0.57 ms |
 | the same, sunglasses | 0.60 ms | 0.61 ms |
 | the same, crown, makeup and hearts together | 0.91 ms | 0.96 ms |
 | Late pictures | 0 of 960 | 0 of 1919 |
-| Memory, one look, and those three together | 29 and 44 MiB | 26 and 40 MiB |
+| Memory, one look, and those three together | 16 to 21 and 31 MiB (29 and 44 on the processor) | 15 and 31 MiB |
 
-Held to four of the small cores of the same computer, as a laptop with 4 threads: about 2.1 to 2.5% of 12 threads, which
+With the models on the processor, held to four of the small cores of the same computer, as a laptop with 4 threads: about 2.1 to 2.5% of 12 threads, which
 is 6 to 8% of four, 15 looks a second and no late picture. When a look costs too much or other programs need the time,
 it looks 15, 10 or 5 times a second, and more again when it can.
 
@@ -73,8 +76,9 @@ hand over the mouth 12.
 
 `face/plan.h` reads the same ncnn files as the processor's version and makes a list of jobs of them: a convolution, the
 sum after it and its activation are one. Weights are 16 bit numbers, and places in the card's memory are used again
-once nothing needs what is there. The model of expressions is only matrices, turned between them. `face/compute.glsl` is one text for both OpenGL and Direct3D. All cameras share the
-programs and weights, which are made on the tracker's thread the first time, and go with the last look.
+once nothing needs what is there. The model of expressions is only matrices, turned between them. `face/compute.glsl` is
+one text for both OpenGL and Direct3D. All cameras share the programs and weights, which are made on the tracker's thread
+the first time, and go with the last look.
 
 When Windows loses the card (a driver update, a crash of it), all of it is made again on the new one.
 
