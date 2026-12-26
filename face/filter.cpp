@@ -617,6 +617,8 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
         if (!only.empty() && only != name)
             continue;
         auto json = Json::parse(text);
+        if (only.empty() && json["retired"].number)
+            continue;
         auto item = obs_data_create();
         obs_data_set_string(item, "id", name.c_str());
         obs_data_set_string(item, "group", json["group"].text.c_str());
@@ -683,6 +685,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     if (preview) {
         long long turn, tilt;
         Preview shot;
+        shot.head.studio();
         shot.head.cy = .56f;
         if (!number(in, "turn", 0, -45, 45, turn) || !number(in, "tilt", 0, -30, 30, tilt))
             return refuse("invalid", "a number is out of bounds");

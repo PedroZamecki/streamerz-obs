@@ -1,4 +1,5 @@
 {
+  "retired": true,
   "id": "glam", "group": "makeup",
   "paint": [
     {"mode": "soften", "on": "face", "soft": 1.5, "strength": 0.75},

@@ -212,3 +212,23 @@ the camera alone at 0.245 ms before and 0.258 ms after. With sunglasses it took 
 and with noir 0.849 and 0.881 ms. Processor use including the camera was 0.89% and 0.76% for sunglasses,
 0.32% and 0.33% for noir. No late frames in either run. These short samples do not establish a speedup.
 An unused sheet has no texture. The custom colour pass uses a separate technique only while selected.
+
+### Six editable examples
+
+The studio portrait is for previews and author renders only. The tracking tests still use their original head.
+On the Iris Xe at 1080p60, four seconds of sunglasses before and after the portrait change took 5.704 and
+5.847 ms on the card, including the camera. Processor use varied from 0.30% to 0.81% of 12 threads.
+The portrait renderer does not run in a live filter.
+
+The same benchmark with three seconds per example and the camera alone subtracted gave these results.
+Use `scripts/on-card.sh build/face-test bench 1920 1080 60 3 @examples/lynx/look.json` and add more folder
+paths with the same prefix. Each sample had 0 late frames out of 180. These are short local measurements.
+
+| Design | CPU, all threads | Graphics per frame |
+| --- | --- | --- |
+| Lynx | 0.51% | 5.619 ms |
+| Brass | 0.56% | 5.546 ms |
+| Veil | 0.39% | 5.291 ms |
+| Petal | 0.41% | 5.142 ms |
+| Corona | 0.49% | 5.630 ms |
+| Ember | 0.09% | 0.724 ms |

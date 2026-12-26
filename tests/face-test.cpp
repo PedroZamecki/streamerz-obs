@@ -237,7 +237,10 @@ static void test_life()
             check(false, "a bad request is refused");
         }
     }
-    check(says(ask(R"({"op":"looks"})"), "shades") && !obs_source_filter_count(camera), "the list needs no filter");
+    auto listed = ask(R"({"op":"looks"})");
+    check(says(listed, "shades") && !obs_source_filter_count(camera), "the list needs no filter");
+    check(!says(listed, "bunny") && !says(listed, "dragon") && !says(listed, "glam"), "retired looks stay out of the gallery");
+    check(says(ask(R"({"op":"looks","look":"glam"})"), "art"), "a retired look can still be edited by id");
 
     // Looks on the drawn head: no filter, no thread, and the camera is never asked.
     {

@@ -6,8 +6,18 @@ static int author(int argc, char **argv)
     if (argc < 3)
         return 2;
     std::string path = face::asset_name(std::filesystem::absolute(face::asset_path(argv[2])));
+    unsigned cues = 0;
     try {
         auto look = face::design_file(path);
+        auto cue = [&](int trigger) {
+            if (trigger >= 0)
+                cues |= 1u << trigger;
+        };
+        cue(look.when);
+        for (auto &effect : look.magic)
+            cue(effect.when);
+        for (auto &bend : look.bends)
+            cue(bend.when);
         if (std::string(argv[1]) == "check")
             return std::puts("Ready"), 0;
     } catch (const std::exception &e) {
@@ -33,16 +43,33 @@ static int author(int argc, char **argv)
         movie.open(argv[3], std::ios::binary);
     for (unsigned i = 0; i < frames; ++i) {
         fixture::Head head;
+        head.studio();
         head.cy = .56f;
         head.scale = 21;
         float t = float(i) / 30;
         head.yaw = .48f * std::sin(2.0943951f * t);
         head.roll = .085f * std::sin(4.18879f * t);
-        head.smile = .5f + .4f * std::sin(t * 2);
+        head.smile = .28f + .23f * std::sin(t * 2);
         head.left = head.right = std::max(0.f, 1 - 12 * std::abs(std::fmod(t, 2.f) - .8f));
-        head.open = .46f * std::pow(std::sin(t * 9), 2.f);
-        active = (head.smile > .6f ? 1u << face::Smile : 0) | (head.left > .5f ? 1u << face::Blink : 0) |
+        head.open = .34f * std::pow(std::sin(t * 9), 2.f);
+        active = (head.smile > .45f ? 1u << face::Smile : 0) | (head.left > .5f ? 1u << face::Blink : 0) |
                  (head.open > .3f ? 1u << face::Mouth : 0);
+        // Exercise requested triggers in a still or a short burst in a film.
+        if (frames == 1 || std::fmod(t, 3.f) > 1.5f) {
+            active = active | cues;
+            if (cues & (1u << face::Smile))
+                head.smile = .8f;
+            if (cues & (1u << face::Mouth))
+                head.open = .65f;
+            if (cues & (1u << face::Brows))
+                head.brows = 1;
+            if (cues & (1u << face::Kiss))
+                head.kiss = 1;
+            if (cues & (1u << face::Blink | 1u << face::WinkLeft))
+                head.left = 1;
+            if (cues & (1u << face::Blink | 1u << face::WinkRight))
+                head.right = 1;
+        }
         pose(head);
         run(i ? 1 : 24);
         auto drawn = frame();

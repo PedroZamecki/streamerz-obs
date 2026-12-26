@@ -201,8 +201,18 @@ static int bench(int count, char **args)
     for (auto &set : sets) {
         std::string json = R"({"op":"set","layers":[)";
         std::istringstream in(set);
-        for (std::string id; std::getline(in, id, ',');)
-            json += "{\"look\":\"" + id + "\"},";
+        for (std::string id; std::getline(in, id, ',');) {
+            auto item = obs_data_create();
+            if (!id.empty() && id.front() == '@') {
+                auto path = face::asset_name(std::filesystem::absolute(face::asset_path(id.substr(1))));
+                obs_data_set_string(item, "design", path.c_str());
+            } else {
+                obs_data_set_string(item, "look", id.c_str());
+            }
+            json += obs_data_get_json(item);
+            json += ',';
+            obs_data_release(item);
+        }
         json.back() = ']';
         found = false;
         shownAt = os_gettime_ns();

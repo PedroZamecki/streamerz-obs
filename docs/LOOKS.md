@@ -102,6 +102,9 @@ It needs a card with OpenGL 4.3 or Direct3D 11. On another one it's refused with
 
 64 KiB of text, 96 pieces, 60,000 corners, 16 bends and 8 effects in a look, 12 looks at once.
 
+A built-in look with `"retired": true` stays available by id for saved scenes and edits. The gallery skips it.
+Bunny, Dragon and Glam are retired. The preview generator still supplies pictures for saved scenes.
+
 After changing a look of the gallery, see it with `scripts/face-gallery.sh` ([FACE.md](FACE.md)).
 
 ## Bringing a model
@@ -187,3 +190,19 @@ The wave is the sine of the dot product of `wave` and [u, v, seconds, 1], with U
 the first three values of `gain`. The last adds a multiple of squared distance to the centre. Results stay between
 0 and 1 and keep the original alpha. Each row has four numbers from -4 to 4, or -100 to 100 for wave.
 The program has a fixed instruction budget. It cannot loop, open other textures or compile driver code.
+
+## Six folders to try
+
+These are editable designs. Point `design` at a folder's `look.json` or give that file to `face-test render`.
+They stay outside the module, so an unused sample adds no weight to the installed filter.
+
+| Example | What to change first |
+| --- | --- |
+| [Lynx](../examples/lynx/look.json) | Edit the ear drawing in [ears.svg](../examples/lynx/ears.svg), export it as ears.png and adjust its keys. |
+| [Brass](../examples/brass/look.json) | Put another rigid model beside the look and change the file name. Keep the [model credit](../examples/brass/LICENSE.md) when sharing this one. |
+| [Veil](../examples/veil/look.json) | Pick another lip tint or shorten the outer edge of the eyeliner. |
+| [Petal](../examples/petal/look.json) | Move individual freckles and petals on the skin. |
+| [Corona](../examples/corona/look.json) | Change the arc of the band or the spring on a star. |
+| [Ember](../examples/ember/look.json) | Edit the colour matrix or slow the wave. No tracking is needed. |
+
+To measure one, use `scripts/on-card.sh build/face-test bench 1920 1080 60 5 @examples/lynx/look.json`.
