@@ -791,7 +791,7 @@ int main(int argc, char **argv)
     if (part == "check" || part == "render")
         return author(argc, argv);
     if (part == "latency" && argc >= 3)
-        return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic");
+        return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic", argc > 4 ? unsigned(atoi(argv[4])) : 0);
     if (part == "bench")
         return bench(argc - 2, argv + 2);
     Isolated obs(30);

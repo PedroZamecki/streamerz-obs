@@ -54,19 +54,21 @@ static void show(const std::vector<uint32_t> &pixels)
         gs_texture_set_image(picture, data, w * 4, false);
     obs_leave_graphics();
 }
-static void open(void (*render)(void *, gs_effect_t *) = nullptr)
+static void open(void (*render)(void *, gs_effect_t *) = nullptr, bool async = false)
 {
     obs_module_load();
     obs_source_info info{};
     info.id = "v4l2_input";
     info.type = OBS_SOURCE_TYPE_INPUT;
-    info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
+    info.output_flags = async ? OBS_SOURCE_ASYNC_VIDEO : OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
     info.get_name = [](void *) { return "Synthetic"; };
     info.create = [](obs_data_t *, obs_source_t *s) -> void * { return s; };
     info.destroy = [](void *) {};
     info.get_width = [](void *) { return w; };
     info.get_height = [](void *) { return h; };
     info.video_render = render ? render : [](void *, gs_effect_t *) { face::sprite(picture, w, h); };
+    if (async)
+        info.video_render = nullptr;
     obs_register_source(&info);
     camera = obs_source_create(info.id, "Camera", nullptr, nullptr);
     check(camera, "a pretend camera");
