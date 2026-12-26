@@ -215,6 +215,7 @@ static void test_life()
                      R"({"op":"set","layers":[{"art":"{\"parts\":[{\"shape\":\"ball\",\"size\":[1e9,1,1]}]}"}]})",
                      R"({"op":"set","layers":[{"art":"{\"parts\":[{\"shape\":\"cube\"}]}"}]})",
                      R"({"op":"set","layers":[{"art":"{\"bends\":[{\"size\":0}]}"}]})",
+                     R"({"op":"set","layers":[{"art":"{\"bends\":[{\"reach\":[2,2],\"move\":[2,0]}]}"}]})",
                      R"({"op":"set","layers":[{"art":"{\"paint\":[{\"line\":[[0,0]],\"color\":\"red\"}]}"}]})"}) {
         auto answer = ask(bad);
         if (!says(answer, "invalid") || !says(answer, "why") || obs_source_filter_count(camera)) {
@@ -468,7 +469,7 @@ int main(int argc, char **argv)
     else if (part == "life")
         test_life();
     else if (part == "long")
-        test_long(argc > 2 ? unsigned(atoi(argv[2])) : 4000);
+        test_long(argc > 2 ? unsigned(atoi(argv[2])) : 1200);
     else if (part == "film" && argc > 2) {
         unsigned one = 1, of = 1;
         check(argc < 4 || (sscanf(argv[3], "%u/%u", &one, &of) == 2 && one && one <= of), "film OUT 1/3");

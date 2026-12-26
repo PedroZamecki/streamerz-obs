@@ -344,9 +344,11 @@ class Reader
     {
         auto reach = point(j["reach"], {2, 2, 0}, 14);
         auto move = point(j["move"], {}, 5);
-        Bend b{Anchor::read(j["at"], "nose"), reach.x, reach.y, j["size"].num(1, .3f, 3), move.x, move.y, when(j["when"])};
+        Bend b{Anchor::read(j["at"], "nose"), reach.x, reach.y, j["size"].num(1, .45f, 3), move.x, move.y, when(j["when"])};
         if (reach.x < .3f || reach.y < .3f)
             throw std::runtime_error("a bend needs some reach");
+        if (std::hypot(move.x / reach.x, move.y / reach.y) > .6f)
+            throw std::runtime_error("a bend moves too far for its reach");
         look.bends.push_back(b);
         if (j["mirror"].num(0, 0, 1)) {
             b.at = b.at.mirrored();
