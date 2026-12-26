@@ -268,13 +268,13 @@ struct Motion {
             // From where the last speed says it should be by now, towards where it is.
             auto expected = ahead(dt);
             auto pull = [&](float cm, float turned) {
-                return 1 - std::exp(-dt * (18 + 45 * cm + 30 * turned));
+                return 1 - std::exp(-dt * (14 + 80 * cm + 105 * turned));
             };
             auto off = raw.origin - expected.origin;
             auto twist = (raw.turn * expected.turn.back()).angles();
             float grown = std::log(raw.scale / expected.scale);
             float pulled = pull(off.length() / raw.scale + 8 * std::abs(grown), twist.length() * 5);
-            float learn = pulled * pulled / (2 - pulled);
+            float learn = pulled * pulled / (1.7f - .7f * pulled);
             pose.origin = expected.origin + off * pulled;
             pose.turn = Turn::from(twist * pulled) * expected.turn;
             pose.scale = expected.scale * std::exp(grown * pulled);
@@ -312,25 +312,39 @@ struct Motion {
     Point on(unsigned i) const { return {skin[i][0].value, skin[i][1].value, skin[i][2].value}; }
 };
 
-// At most 20 times a second: 30 places nothing better and costs twice.
+enum class Quality { Automatic, Fastest, Lightest, Glued };
+constexpr const char *qualities[] = {"automatic", "fastest", "lightest", "glued"};
+
 // How often to look, from what a look costs here: a small share of the processor, less when it is short of time.
 struct Rate {
-    static constexpr unsigned steps[] = {5, 10, 15, 20};
+    static constexpr unsigned steps[] = {5, 10, 15, 20, 30, 60};
     unsigned step = 2, good = 0;
     float took = 0; // mean of `wall`: one slow look says little
     unsigned hz() const { return steps[step]; }
+    unsigned target(Quality mode) const
+    {
+        if (mode == Quality::Lightest)
+            return std::min(10u, hz());
+        if (mode == Quality::Fastest || mode == Quality::Glued)
+            return 60;
+        return hz();
+    }
     // `cpu` is the work itself, `wall` what it took with other programs in the way.
     void sample(float cpu, float wall, unsigned threads)
     {
         took = took > 0 ? took + (wall - took) * .15f : wall;
         auto fits = [&](unsigned hz, float slack) {
-            return cpu * float(hz) < 50 * float(std::clamp(threads, 2u, 12u)) * slack && took * float(hz) < 700 * slack;
+            // Keep the old ceiling on small machines. Spend at most 2% of all cores on higher rates.
+            if (hz > 20 && threads <= 4)
+                return false;
+            auto budget = (hz > 20 ? 20.f : 50.f) * float(std::clamp(threads, 2u, 12u));
+            return cpu * float(hz) < budget * slack && took * float(hz) < 700 * slack;
         };
         if (!fits(hz(), 1)) {
             if (step)
                 --step;
             good = 0;
-        } else if (step < 3 && fits(steps[step + 1], .75f)) {
+        } else if (step + 1 < std::size(steps) && fits(steps[step + 1], .75f)) {
             if (++good >= 3 * hz()) {
                 ++step;
                 good = 0;

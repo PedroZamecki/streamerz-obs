@@ -26,7 +26,7 @@ class Face(unittest.TestCase):
         text = (ROOT/'face/filter.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
-                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'faces', 'size', 'rgb'})
+                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'faces', 'size', 'rgb'})
         # The one picture in an answer is of the drawn head: what makes it can't reach a source of OBS, and an
         # answer with it is given before any camera is looked for.
         shot = (ROOT/'face/preview.h').read_text(encoding='utf-8')

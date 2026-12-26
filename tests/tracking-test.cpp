@@ -99,8 +99,14 @@ int main()
         r.sample(40, 60, 4);
     require(r.hz() == 5, "slower");
     for (int i = 0; i < 400; ++i)
-        r.sample(4, 5, 8);
-    require(r.hz() == 20, "and faster again");
+        r.sample(3.9f, 5, 8);
+    require(r.hz() == 30, "and faster again");
+    for (int i = 0; i < 400; ++i)
+        r.sample(1, 2, 12);
+    require(r.hz() == 60 && r.target(Quality::Lightest) == 10, "camera rate when it fits");
+    for (int i = 0; i < 400; ++i)
+        r.sample(1, 2, 4);
+    require(r.hz() == 20 && r.target(Quality::Fastest) == 60, "keep the old budget on four threads");
     Rate busy;
     for (int i = 0; i < 100; ++i)
         busy.sample(5, 120, 12);

@@ -11,10 +11,11 @@ of your own in [LOOKS.md](LOOKS.md).
    copy of the picture instead, 128 points wide, in turns of the whole and of a part.
 2. The copy is read some pictures later, when the card says it is there. OBS never waits for it.
 3. One thread of low priority runs the models on it: one to find a face, one for its 478 points, and one for its
-   expressions, only when something waits for an expression. It looks up to 20 times a second and less on a slow or
-   busy computer. There is never more than one look under way.
+   expressions, only when something waits for an expression. Automatic goes up to 60 looks a second when they fit, with the old limit of 20 on four threads or less.
+   Lightest caps this at 10. Fastest and Glued take each available picture up to 60. There is never more than one look under way.
 4. The head's place, turn and speed are kept apart from how the skin moves on it. At each picture of OBS the head is
-   moved on to where it is by now, so that what it wears doesn't trail behind.
+   moved on to where it is by now. Glued instead keeps two extra camera textures and draws on the picture
+   from two frames ago. The tracker never holds up OBS. If the result is late, the same prediction covers the gap.
 5. The card draws the looks: paint on the skin, bent places, solid shapes with depth of their own, then effects.
 
 Nothing about a face is saved, logged or sent. Pictures, points and scores stay in memory and are written over by the
@@ -106,6 +107,14 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 The same build makes `drawn-camera`, a plugin that adds a camera with the drawn head to OBS (**Drawn head** in the list of
 sources). It sways, smiles, goes away and comes back, and no device is opened. Streamerz's `dev/test-face-module.py BUILD`
 starts a private OBS with it and this module, and checks looks, words, a crash of OBS and what is left behind.
+
+### Tracking delay
+
+Use `scripts/on-card.sh build/face-test latency 60 glued` or replace 60 with 30 and glued with automatic, fastest
+or lightest. The drawn head holds still with grain and then turns 37 degrees each way in a 960 by 540 picture.
+The test compares the nose used by the filter with the known nose in the displayed picture. It reports the
+component of error along its velocity as delay, mean and peak distance on turns, and movement per still frame.
+Camera delay in Glued is separate.
 
 ### One minute benchmark
 

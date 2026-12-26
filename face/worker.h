@@ -19,7 +19,8 @@ struct Result {
     std::array<Motion, limit> tracks{};
     std::array<Crop, limit> next{};
     uint64_t time = 0, took = 0;
-    unsigned hz = 15, costUs = 0;
+    Rate rate;
+    unsigned costUs = 0;
     float light = 0;
     bool failed = false;
 };
@@ -60,7 +61,6 @@ class Worker
         try {
             auto tracker = make();
             if (tracker) {
-                Rate rate;
                 float mean = 5;
                 Result out;
                 std::unique_lock guard(lock);
@@ -80,8 +80,7 @@ class Worker
                     // The clock of a thread may move in steps of 16 ms, so its mean over some looks is taken.
                     mean += (float(thread_ms() - spent) - mean) * .1f;
                     out.costUs = unsigned(mean * 1000);
-                    rate.sample(mean, wall, std::thread::hardware_concurrency());
-                    out.hz = rate.hz();
+                    out.rate.sample(mean, wall, std::thread::hardware_concurrency());
                     out.time = frame.time;
                     guard.lock();
                     latest = out;
@@ -124,10 +123,15 @@ class Worker
         auto kept = std::move(frame.pixels);
         frame = about;
         frame.pixels = std::move(kept);
-        const unsigned rows = Frame::rows(about.faces);
-        frame.pixels.resize(size_t(rows) * crop_size * 4);
-        for (unsigned y = 0; y < rows; ++y)
-            std::copy_n(pixels + size_t(stride) * y, crop_size * 4, frame.pixels.data() + size_t(y) * crop_size * 4);
+        const unsigned rows = Frame::rows(about.faces), pitch = crop_size * 4;
+        frame.pixels.resize(size_t(rows) * pitch);
+        // Skip the unused detector strip on tracked pictures. Its offset stays fixed for the models.
+        unsigned first = about.wide.side > 0 ? 0 : wide_size;
+        if (stride == pitch)
+            std::copy_n(pixels + first * pitch, (rows - first) * pitch, frame.pixels.data() + first * pitch);
+        else
+            for (unsigned y = first; y < rows; ++y)
+                std::copy_n(pixels + size_t(stride) * y, pitch, frame.pixels.data() + size_t(y) * pitch);
         pending = true;
         guard.unlock();
         wake.notify_one();

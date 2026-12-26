@@ -179,8 +179,8 @@ collection.
 | --- | --- | --- |
 | looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
 | status | source | what is on |
-| set | source, layers, faces, events | puts these on in place of all others |
-| add | source, layers | puts these on too. One with the same key takes its place |
+| set | source, layers, faces, events, quality | puts these on in place of all others |
+| add | source, layers, quality | puts these on too. One with the same key takes its place |
 | remove | source, key | takes one off |
 | off | source | takes all off and the filter away |
 | preview | layers, turn, tilt, doing | a picture of these on a drawn head, never of the camera |
@@ -204,6 +204,12 @@ collection.
 
 `faces` is how many to follow, 1 to 3. `events` adds up what to tell: 1 `mouth`, 2 `brows`, 4 `smile`, 8 `blink`,
 16 `wink_left`, 32 `wink_right`, 64 `kiss`, 128 `found`, 256 `lost`. `faces` and `events` stay as they are when left out.
+
+`quality` stays as it is when left out. The choices are `automatic` (the default, follows the available processor
+time), `lightest` (at most 10 looks per second), `fastest` (up to 60) and `glued` (the same, showing the camera two
+pictures later to line up with the result). Status includes `quality`, the target `rate` and the actual picture delay
+`delayMs` in milliseconds. It is zero without delayed pictures. The delay affects video only. At 30 fps allow 67 ms,
+at 60 fps allow 33 ms. A slow tracker can still fall behind.
 
 `preview` changes nothing and needs no camera. `turn` (-45 to 45) and `tilt` (-30 to 30) are degrees, `doing` names
 expressions with commas between them (the names of the events). The answer has `size` and `rgb`: a square picture of that

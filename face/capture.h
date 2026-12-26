@@ -82,7 +82,7 @@ struct Capture {
         *this = {};
     }
     // Asks the card for the places to look at. Its answer is read some picture later.
-    bool take(Scene &scene, gs_texture_t *image, unsigned w, unsigned h, uint64_t now, const Result &last, unsigned faces, bool expressions)
+    bool take(Scene &scene, gs_texture_t *image, unsigned w, unsigned h, uint64_t now, const Result &last, unsigned faces, bool expressions, unsigned hz)
     {
         about = {};
         about.time = now;
@@ -137,7 +137,7 @@ struct Capture {
         staged = now;
         // Nobody there: a slower look is enough.
         // A little early, so that a picture that comes a moment sooner isn't left out.
-        next = now + 900000000 / (any ? last.hz : std::min(last.hz, 10u));
+        next = now + 900000000 / (any ? hz : std::min(hz, 10u));
         return true;
     }
     bool poll(Worker &worker, uint64_t now)

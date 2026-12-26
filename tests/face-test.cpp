@@ -261,6 +261,27 @@ static void test_life()
         check(!says(text, "cat") && !says(text, "layers"), "the scene collection learns nothing");
     }
 
+    check(says(ask(R"({"op":"set","quality":"unknown","layers":[]})"), "invalid"), "refuse an unknown quality");
+    check(says(ask(R"({"op":"status"})"), "cat"), "refused quality changes nothing");
+    for (auto mode : {"fastest", "lightest", "glued", "automatic"}) {
+        check(says(ask(std::string(R"({"op":"add","quality":")") + mode + R"(","layers":[]})"), mode), "choose quality");
+        run(8);
+        auto f = filter();
+        bool glued = mode == std::string("glued");
+        check(f->told.delayMs == (glued ? 67u : 0u), "only glued delays the picture");
+        check(glued == bool(f->history[0]), "only glued keeps pictures");
+        if (glued) {
+            auto changed = raw;
+            changed[0] ^= 0xffffff;
+            show(changed);
+            run(2);
+            check(frame()[0] == raw[0], "show the previous picture twice");
+            run(1);
+            check(frame()[0] == changed[0], "then show the captured picture");
+            show(raw);
+        }
+    }
+
     // Nobody there: the picture is the camera's again, to the last point, and slower looks.
     nobody = true;
     run(30);
@@ -496,6 +517,7 @@ static void test_long(unsigned pictures)
 }
 
 #include "bench.h"
+#include "latency.h"
 
 // One small picture of each look, for a gallery.
 static void draw_previews(const std::string &folder)
@@ -521,6 +543,8 @@ static void draw_previews(const std::string &folder)
 int main(int argc, char **argv)
 {
     std::string part = argc > 1 ? argv[1] : "";
+    if (part == "latency" && argc >= 3)
+        return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic");
     if (part == "bench")
         return bench(argc - 2, argv + 2);
     Isolated obs(30);
