@@ -204,3 +204,11 @@ The initial ramp and periods of holding still affect the observed rate. Peak err
 | 60 | automatic | 30.0 | 8.9 | 3.60 | 18.42 | 0.13 | 0 |
 | 60 | fastest | 60.0 | 8.8 | 3.70 | 12.35 | 0.12 | 0 |
 | 60 | glued | 60.0 | 3.3 | 1.88 | 3.77 | 0.07 | 0 |
+
+### Editable looks
+
+On the same Iris Xe with the models on the card, `face-test bench 1920 1080 60 5 shades noir` measured
+the camera alone at 0.245 ms before and 0.258 ms after. With sunglasses it took 5.632 and 5.881 ms,
+and with noir 0.849 and 0.881 ms. Processor use including the camera was 0.89% and 0.76% for sunglasses,
+0.32% and 0.33% for noir. No late frames in either run. These short samples do not establish a speedup.
+An unused sheet has no texture. The custom colour pass uses a separate technique only while selected.

@@ -3,6 +3,7 @@
 #pragma once
 #include "canvas.h"
 #include "animation.h"
+#include "texture.h"
 #include "json.h"
 #include <cstring>
 
@@ -102,7 +103,17 @@ struct Options {
     int dye = -1; // red in the lowest byte, or as drawn
 };
 
+// One bounded full-frame pass. Author input is data, never driver source.
+struct PixelPass {
+    std::array<float, 4> red{1,0,0,0}, green{0,1,0,0}, blue{0,0,1,0}, wave{}, gain{};
+    float strength = 0;
+    explicit operator bool() const { return strength > 0; }
+};
 struct Look {
+    PixelPass shader;
+    Texture image;
+    unsigned frames = 1;
+    float fps = 12;
     std::string id, group;
     int when = -1;
     Anchor on;
@@ -417,13 +428,13 @@ class Reader
         if (count > 96)
             throw std::runtime_error("too many pieces");
         for (auto &p : j["parts"].list)
-            part(p);
+            p.checked([&] { part(p); });
         for (auto &p : j["paint"].list)
-            stroke(p);
+            p.checked([&] { stroke(p); });
         for (auto &p : j["bends"].list)
-            bend(p);
+            p.checked([&] { bend(p); });
         for (auto &p : j["magic"].list)
-            effect(p);
+            p.checked([&] { effect(p); });
         if (look.bends.size() > 16 || look.magic.size() > 8)
             throw std::runtime_error("too many pieces");
         auto &t = j["tone"];
@@ -452,7 +463,7 @@ class Reader
                 cut.draw({line}, true, 0, false, .2f, 0xffffff, 1);
             look.paint[2].without(cut);
         }
-        if (!count && !look.tone && !look.behind)
+        if (!count && !look.tone && !look.behind && !j["model"] && !j["image"] && !j["shader"])
             throw std::runtime_error("an empty look");
     }
 };

@@ -183,6 +183,7 @@ collection.
 | add | source, layers, quality | puts these on too. One with the same key takes its place |
 | remove | source, key | takes one off |
 | off | source | takes all off and the filter away |
+| check | layers | validates layers without opening a camera or changing the filter |
 | preview | layers, turn, tilt, doing | a picture of these on a drawn head, never of the camera |
 | try_on | source, layers, faces, name? | open or update the local window's private camera view |
 
@@ -198,9 +199,11 @@ the source and the copy emits no events.
 
 | field | | without it |
 | --- | --- | --- |
-| look | an id of the gallery | one of look, art, model, file and picture is needed |
+| look | an id of the gallery | one of look, art, model, design, file and picture is needed |
 | art | a look as text ([LOOKS.md](LOOKS.md)) | |
 | model | full local path to a binary glTF 2 model (see [LOOKS.md](LOOKS.md)) | anchored at eyes |
+| design | absolute local path to a look JSON file, including its file name | key defaults to design |
+| values | object of number or colour overrides for variables in design or art | defaults from the look |
 | file | the full path of a picture on this computer, opened by OBS | |
 | picture | the name of an image source in OBS | |
 | on | for a model, file or picture, the place on the face | nose |
@@ -241,3 +244,10 @@ second and `workerUs`, the processor time of one look.
 
 An event is a vendor event with one field, `source`, sent when an expression starts, a first face is found or the last
 one is lost. No picture, point or score is ever in an answer or an event.
+
+### Editing a look
+
+`{"op":"check","layers":[{"design":"/home/me/orbit/look.json","values":{"size":0.9,"ink":"#638aea"}}]}`
+checks the same layers that `set`, `add`, `try_on` and `preview` use. It needs no camera name. It returns
+`ready` or `invalid` with `why`. On save, resend `add` with the same key to reload a design and its files.
+Use distinct keys for multiple designs. Files are local to the computer running OBS.

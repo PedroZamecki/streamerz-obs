@@ -125,3 +125,65 @@ Skins, morph targets, separate files, compression and required extensions are un
 Keep the whole animation within 60 cm of its anchor, the GLB under 8 MiB, JSON under 512 KiB, 256 nodes,
 24 levels, 60000 vertices and 100000 triangles. Embed at most eight PNG or JPEG images up to 2048 by 2048
 and 32 MiB decoded in total. A refused model leaves the previous look on.
+
+## Editable folders
+
+Put a `look.json` file in a folder with the images and models it uses. Start with this file.
+
+```json
+{
+  "id": "orbit", "group": "hats", "on": "forehead",
+  "variables": {
+    "size": {"min": 0.2, "max": 1.5, "default": 0.65},
+    "ink": {"default": "#e9af51"}
+  },
+  "parts": [
+    {"shape": "ball", "size": "$size", "at": [0, 11, 3], "metal": 0.8, "color": "$ink", "sway": 0.4}
+  ],
+  "keys": [
+    {"seconds": 0, "move": [0, 0, 0], "scale": 1},
+    {"seconds": 1, "move": [0, 0.5, 0], "scale": 1.1},
+    {"seconds": 2, "move": [0, 0, 0], "scale": 1}
+  ]
+}
+```
+
+A reference replaces one value. Numbers have a minimum and maximum. Colours use six hex digits.
+Send `values` with the layer to override defaults. A gift can change size by replacing a layer with the same key.
+Keys loop, with linear interpolation in seconds. Move is in centimetres, scale is uniform and turn is in degrees
+about the three axes. Use `when` for expression triggers and `sway` for springs on parts.
+
+For a model use `"model":"shades.glb"`. For a picture use `"image":"ears.png"`. Put files beside the JSON,
+with no path or URL. A sprite sheet lays its frames out in one horizontal row. Set `frames` and `fps`.
+
+## Check and render
+
+Build the tests in [FACE.md](FACE.md) once. These commands use isolated libobs and the drawn head. They never
+start OBS Studio or open a camera. On Linux run the render command under a private display as shown.
+
+```sh
+build/face-test check examples/orbit/look.json
+scripts/on-card.sh build/face-test render examples/orbit/look.json orbit.ppm
+scripts/on-card.sh build/face-test render examples/orbit/look.json orbit.rgba 90
+ffmpeg -f rawvideo -pixel_format rgba -video_size 800x800 -framerate 30 -i orbit.rgba -pix_fmt yuv420p orbit.mp4
+```
+
+The last number is the frame count, 2 to 300 for a film. A still is an 800 by 800 PPM. For the editable
+fields see [look.schema.json](look.schema.json). Run `check` to validate the actual assets and geometry.
+In OBS send a layer with `design` set to the absolute path of the JSON file. To apply an edit, send `add`
+again with the same key. A failed edit leaves the last good version on. Inline `art` can use keys, variables
+and shaders. Only a local design can name files.
+
+## A shader for the whole picture
+
+The last active `shader` runs after tone. This example shifts the colour and sweeps a faint band across the picture.
+
+```json
+{"shader":{"red":[1.04,0,0,0.02],"blue":[0.05,0,0.95,0],"wave":[6,3,-2,0],"gain":[0.05,0.01,-0.02,-0.12]}}
+```
+
+Each of `red`, `green` and `blue` is a row multiplying [red, green, blue, 1]. Missing rows leave their channel alone.
+The wave is the sine of the dot product of `wave` and [u, v, seconds, 1], with UVs from 0 to 1. Its amplitude is
+the first three values of `gain`. The last adds a multiple of squared distance to the centre. Results stay between
+0 and 1 and keep the original alpha. Each row has four numbers from -4 to 4, or -100 to 100 for wave.
+The program has a fixed instruction budget. It cannot loop, open other textures or compile driver code.

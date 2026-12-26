@@ -57,6 +57,7 @@ struct Preview {
         gs_texrender_t *plain = nullptr, *whole = nullptr;
         gs_stagesurf_t *copy = nullptr;
         Tone tone;
+        PixelPass pass;
         Backdrop back;
         Behind behind;
         gs_texture_t *checks = nullptr;
@@ -65,6 +66,10 @@ struct Preview {
                 auto &t = l.look->tone;
                 float k = l.options.opacity;
                 tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
+                if (l.look->shader && k > 0) {
+                    pass = l.look->shader;
+                    pass.strength = k;
+                }
                 back = back.with(l.look->behind, k);
             }
         if (back)
@@ -76,7 +81,7 @@ struct Preview {
         if (ok) {
             // What pops up or flies has had a second and a half to do so.
             scene.settle(layers, shown, float(n), float(n));
-            auto image = tone ? render(plain, n, n, [&] { scene.toned(picture, tone); }) : picture;
+            auto image = (tone || pass) ? render(plain, n, n, [&] { scene.toned(picture, tone, pass, 1.5f); }) : picture;
             if (image && back)
                 image = behind.draw(scene, picture, image, n, n, back, 1, 60);
             if (back.clear > 0) {

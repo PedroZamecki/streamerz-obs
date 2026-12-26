@@ -7,9 +7,22 @@
 
 namespace face
 {
+inline std::filesystem::path asset_path(const std::string &name)
+{
+#ifdef _WIN32
+    return std::filesystem::u8path(name);
+#else
+    return std::filesystem::path(name);
+#endif
+}
+inline std::string asset_name(const std::filesystem::path &file)
+{
+    auto utf8 = file.u8string();
+    return {utf8.begin(), utf8.end()};
+}
 inline std::vector<uint8_t> asset_bytes(const std::string &name, size_t limit)
 {
-    auto file = std::filesystem::u8path(name);
+    auto file = asset_path(name);
     if (!file.is_absolute() || name.find('\0') != std::string::npos ||
         (name.find_first_of("\\/") == 0 && name.find_first_of("\\/", 1) == 1))
         throw std::runtime_error("choose a local file by its full path");

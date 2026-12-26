@@ -13,6 +13,11 @@ uniform float4 anchor; // the point of the canonical head it hangs on, and its s
 uniform float4 place;  // where that point is on this head, and an angle
 uniform float4 swing;  // how far what sways is left behind, and pixels in a centimetre
 uniform float4 texel;  // one step to the right and one down, in the picture
+uniform float4 redRow;
+uniform float4 greenRow;
+uniform float4 blueRow;
+uniform float4 waveRow;
+uniform float4 gainRow;
 uniform float4 tone;   // gray, warm, contrast, bright
 uniform float4 dye;
 uniform float4 behind; // clear, blur, dim, gray
@@ -59,7 +64,7 @@ float4 cut_pixel(Placed v) : TARGET
 
 float gray(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 
-float4 tone_pixel(Placed v) : TARGET
+float4 graded(Placed v)
 {
     float4 c = image.Sample(smooth_clamp, v.uv.xy);
     float3 rgb = c.rgb;
@@ -133,6 +138,19 @@ float4 behind_pixel(Placed v) : TARGET
     back = lerp(back, float3(1.0, 1.0, 1.0) * gray(back), behind.w) * (1.0 - behind.z);
     float4 result = lerp(float4(back * c.a, c.a) * (1.0 - behind.x), c, a);
     return result;
+}
+
+float4 tone_pixel(Placed v) : TARGET { return graded(v); }
+
+float4 custom_pixel(Placed v) : TARGET
+{
+    float4 c = graded(v);
+    float4 p = float4(c.rgb, 1.0);
+    float2 d = v.uv.xy - float2(0.5, 0.5);
+    float a = sin(dot(waveRow, float4(v.uv.xy, time, 1.0)));
+    float3 rgb = float3(dot(redRow, p), dot(greenRow, p), dot(blueRow, p));
+    rgb += gainRow.xyz * a + gainRow.w * dot(d, d);
+    return float4(lerp(c.rgb, saturate(rgb), strength), c.a);
 }
 
 // Skin made even, keeping its edges: a point far in colour from the middle counts for little.
@@ -418,6 +436,7 @@ float4 fire_pixel(Placed v) : TARGET
 
 technique Plain { pass { vertex_shader = flat_vertex(v); pixel_shader = plain_pixel(v); } }
 technique Cut { pass { vertex_shader = flat_vertex(v); pixel_shader = cut_pixel(v); } }
+technique Custom { pass { vertex_shader = flat_vertex(v); pixel_shader = custom_pixel(v); } }
 technique Tone { pass { vertex_shader = flat_vertex(v); pixel_shader = tone_pixel(v); } }
 technique Emptied { pass { vertex_shader = flat_vertex(v); pixel_shader = emptied_pixel(v); } }
 technique Blurred { pass { vertex_shader = flat_vertex(v); pixel_shader = blurred_pixel(v); } }

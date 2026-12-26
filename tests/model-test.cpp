@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "assets.h"
+#include "design.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace face;
@@ -62,6 +62,27 @@ int main()
     require(std::abs(middle.value.z - .70710678f) < .0001f, "interpolate rigid rotations on the short arc");
     keys.step = true;
     require(keys.at(.8f).value.z == 0 && keys.at(1).value.z == 1, "step at the key");
+    auto authored = design(Json::parse(R"({"variables":{"ink":{"default":"#112233"}}, "parts":[
+        {"shape":"ball","color":"$ink"}],"keys":[{"seconds":0},{"seconds":1,"move":[0,2,0]}]})"),
+        {}, Json::parse(R"({"ink":"#ff0000"})"), -1);
+    require(authored.solid.vertices.front().color == 0xff0000ff && authored.animation.translation.at(.25f).value.y == .5f,
+            "a colour sent with a layer and a position between keys");
+    for (auto bad : {R"({"image":"../outside.png"})", R"({"shader":{"source":"loop"}})", R"({"shader":{"wave":[0,1,2]}})",
+                     R"({"parts":[{"shape":"ball","color":"$missing"}]})", R"({"tone":{"gray":1},"keys":[{"seconds":1}]})"}) {
+        bool refused = false;
+        try {
+            design(Json::parse(bad), "look.json", {}, -1);
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        require(refused, "refuse a broken design");
+    }
+    try {
+        design(Json::parse("{\n\"parts\":[\n{\"shape\":\"missing\"}]}"), {}, {}, -1);
+        require(false, "refuse a missing shape");
+    } catch (const std::runtime_error &e) {
+        require(std::string(e.what()).find("line 3:") == 0, "show the line of the broken part");
+    }
     auto bytes = model();
     Look look;
     Glb{}.load(look, bytes, 100, {});

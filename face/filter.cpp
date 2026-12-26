@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "capture.h"
-#include "assets.h"
+#include "design.h"
 #include "behind.h"
 #include "inference.h"
 #include "looks.h"
@@ -351,24 +351,29 @@ struct Filter {
         if (hides)
             behind.warm(now);
         Tone tone;
+        PixelPass pass;
         Backdrop back;
         bool there = false;
         for (auto &f : shown)
             there |= f.here.value > 0;
         for (auto &l : layers) {
-            if (!l.look->tone && !l.look->behind)
+            if (!l.look->tone && !l.look->behind && !l.look->shader)
                 continue;
             auto &fade = tones[l.key];
             // Starts once the model is there, so that nobody is gone for a moment. It never waits long.
             const bool ready = !l.look->behind || fade.value > 0 || behind.settled(now);
             fade.step(ready && !l.left && (l.look->when < 0 || (active >> l.look->when & 1)), dt, .25f);
             float k = fade.soft() * l.options.opacity;
+            if (l.look->shader && k > 0) {
+                pass = l.look->shader;
+                pass.strength = k;
+            }
             auto &t = l.look->tone;
             tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
             auto &b = l.look->behind;
             back = back.with(b, k);
         }
-        if (!sample && !there && !tone && !hold && !back)
+        if (!sample && !there && !tone && !pass && !hold && !back)
             return plain();
         auto image = render(full, w, h, [&] { plain(); });
         bool expressions = (events & ((1u << Count) - 1)) != 0;
@@ -381,8 +386,8 @@ struct Filter {
         if (showAt != now)
             image = gs_texrender_get_texture(history[0]);
         auto raw = image;
-        if (tone) {
-            image = render(colored, w, h, [&] { scene.toned(raw, tone); });
+        if (tone || pass) {
+            image = render(colored, w, h, [&] { scene.toned(raw, tone, pass, float(now % 1000000000000ull) * 1e-9f); });
             if (!image) {
                 fail(now);
                 return instead();
@@ -454,13 +459,14 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
     layer.end = seconds ? clock_ns() + uint64_t(seconds) * 1000000000 : 0;
     std::string look = obs_data_get_string(in, "look"), art = obs_data_get_string(in, "art"), picture = obs_data_get_string(in, "picture"),
                 file = obs_data_get_string(in, "file"), model = obs_data_get_string(in, "model");
+    std::string path = obs_data_get_string(in, "design");
     layer.key = obs_data_get_string(in, "key");
-    if (look.empty() + art.empty() + picture.empty() + file.empty() + model.empty() != 4 || layer.key.size() > 64 || art.size() > 65536) {
-        why = "give one of look, art, model, picture or file";
+    if (look.empty() + art.empty() + picture.empty() + file.empty() + model.empty() + path.empty() != 5 || layer.key.size() > 64 || art.size() > 65536) {
+        why = "give one of look, art, model, design, picture or file";
         return false;
     }
     if (layer.key.empty())
-        layer.key = !look.empty() ? look : !art.empty() ? "art" : !model.empty() ? "model" : "picture";
+        layer.key = !look.empty() ? look : !path.empty() ? "design" : !art.empty() ? "art" : !model.empty() ? "model" : "picture";
     layer.asked = obs_data_get_json(in);
     try {
         if (!model.empty()) {
@@ -510,7 +516,18 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
                 return false;
             }
         }
-        layer.look = std::make_shared<Look>(read_look(Json::parse(art), layer.options.dye));
+        Json values;
+        if (obs_data_has_user_value(in, "values")) {
+            std::unique_ptr<obs_data_t, decltype(&obs_data_release)> data(obs_data_get_obj(in, "values"), obs_data_release);
+            if (!data)
+                throw std::runtime_error("values must be an object");
+            std::string text = obs_data_get_json(data.get());
+            if (text.size() > 4096)
+                throw std::runtime_error("give at most 4096 bytes of values");
+            values = Json::parse(text);
+        }
+        layer.look = std::make_shared<Look>(path.empty() ? design(Json::parse(art), {}, values, layer.options.dye)
+                                                         : design_file(path, values, layer.options.dye));
         if (layer.look->behind && !(on_card && Behind::able())) {
             why = "this graphics card can't tell people from the room";
             return false;
@@ -628,9 +645,10 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     };
     if (call.op == "looks")
         return list_looks(in, out);
+    const bool checking = call.op == "check";
     const bool off = call.op == "off", write = call.op == "set" || call.op == "add", preview = call.op == "preview";
     const bool trying = call.op == "try_on";
-    if (!off && !write && !trying && !preview && call.op != "status" && call.op != "remove")
+    if (!off && !checking && !write && !trying && !preview && call.op != "status" && call.op != "remove")
         return refuse("invalid", "an unknown op");
     long long faces, events;
     if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
@@ -644,7 +662,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     }
     call.faces = int(faces);
     call.events = int(events);
-    if (write || preview || trying) {
+    if (write || preview || trying || checking) {
         std::string why;
         auto list = obs_data_get_array(in, "layers");
         size_t count = obs_data_array_count(list);
@@ -660,6 +678,8 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         if (!ok)
             return refuse("invalid", why.empty() ? "too many looks at once" : why.c_str());
     }
+    if (checking)
+        return refuse("ready", "");
     if (preview) {
         long long turn, tilt;
         Preview shot;

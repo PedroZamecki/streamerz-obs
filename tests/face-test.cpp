@@ -531,6 +531,7 @@ static void test_long(unsigned pictures)
 }
 
 #include "bench.h"
+#include "author.h"
 #include "latency.h"
 
 // One small picture of each look, for a gallery.
@@ -781,6 +782,8 @@ int main(int argc, char **argv)
     std::string part = argc > 1 ? argv[1] : "";
     // For measuring what the graphics card saves.
     face::on_card = !getenv("STREAMERZ_FACE_NO_CARD");
+    if (part == "check" || part == "render")
+        return author(argc, argv);
     if (part == "latency" && argc >= 3)
         return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic");
     if (part == "bench")

@@ -153,6 +153,7 @@ class Scene
         std::array<std::vector<Fade>, limit> bends, magic;
         std::array<std::vector<float>, limit> due;
         gs_texrender_t *picture = nullptr;
+        gs_texture_t *sheet = nullptr;
         bool used = false;
         void clearAll()
         {
@@ -161,6 +162,7 @@ class Scene
             for (auto &t : paint)
                 gs_texture_destroy(t);
             gs_texrender_destroy(picture);
+            gs_texture_destroy(sheet);
         }
     };
     std::map<std::string, Made> made;
@@ -490,7 +492,7 @@ class Scene
                     set("strength", k);
                     if (buffer.vertices)
                         with("Solid", [&] { buffer.draw(); });
-                    if (clear && m.picture)
+                    if (clear && (m.picture || m.sheet))
                         photo(m, l);
                 }
         }
@@ -502,14 +504,16 @@ class Scene
 
     void photo(Made &m, const Layer &l)
     {
-        auto texture = gs_texrender_get_texture(m.picture);
+        auto texture = m.sheet ? m.sheet : gs_texrender_get_texture(m.picture);
         if (!texture)
             return;
-        float a = float(gs_texture_get_width(texture)), b = float(gs_texture_get_height(texture)), most = std::max(a, b);
+        auto count = m.look->frames;
+        auto frame = unsigned(time * m.look->fps) % count;
+        float a = float(gs_texture_get_width(texture)) / count, b = float(gs_texture_get_height(texture)), most = std::max(a, b);
         auto still = m.look->on.still();
         for (unsigned i = 0; i < 4; ++i) {
             float x = float(i & 1), y = float(i >> 1);
-            billboard.set(i, still + Point{(x - .5f) * 8.9f * a / most, (.5f - y) * 8.9f * b / most, 1.2f}, 0xffffffff, x, y, 0, 0);
+            billboard.set(i, still + Point{(x - .5f) * 8.9f * a / most, (.5f - y) * 8.9f * b / most, 1.2f}, 0xffffffff, (frame + x) / count, y, 0, 0);
         }
         gs_vertexbuffer_flush(billboard.vertices);
         set("tint", texture);
@@ -730,12 +734,22 @@ class Scene
     }
 
     // The tone of the whole picture, drawn where the caller set out to.
-    void toned(gs_texture_t *image, const Tone &t)
+    void toned(gs_texture_t *image, const Tone &t, const PixelPass &pass, float seconds)
     {
         set("image", image);
         set("tone", t.gray, t.warm, t.contrast, t.bright);
         set("edge", t.edge);
-        whole("Tone", gs_texture_get_width(image), gs_texture_get_height(image));
+        if (pass) {
+            auto row = [&](const char *key, const std::array<float, 4> &r) { set(key, r[0], r[1], r[2], r[3]); };
+            row("redRow", pass.red);
+            row("greenRow", pass.green);
+            row("blueRow", pass.blue);
+            row("waveRow", pass.wave);
+            row("gainRow", pass.gain);
+            set("time", seconds);
+            set("strength", pass.strength);
+        }
+        whole(pass ? "Custom" : "Tone", gs_texture_get_width(image), gs_texture_get_height(image));
     }
 
     // For what is behind a person (behind.h): the small picture for the model,
@@ -795,6 +809,10 @@ class Scene
                 m.when = fades;
                 m.look = l.look;
                 auto &look = *l.look;
+                if (!look.image.rgba.empty()) {
+                    auto data = look.image.rgba.data();
+                    m.sheet = gs_texture_create(look.image.w, look.image.h, GS_RGBA, 1, &data, 0);
+                }
                 if (!look.solid.vertices.empty())
                     m.solid.create(look.solid.vertices.size(), look.solid.indices.data(), look.solid.indices.size(), true, false, look.solid.vertices.data());
                 if (!look.clear.vertices.empty())

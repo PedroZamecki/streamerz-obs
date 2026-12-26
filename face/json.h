@@ -12,10 +12,22 @@ namespace face
 {
 struct Json {
     enum Kind { None, Bool, Number, Text, List, Map } kind = None;
+    unsigned line = 1;
     double number = 0;
     std::string text;
     std::vector<Json> list;
     std::map<std::string, Json> map;
+
+    template <typename Read> auto checked(Read read) const -> decltype(read())
+    {
+        try {
+            return read();
+        } catch (const std::runtime_error &e) {
+            if (std::string(e.what()).rfind("line ", 0) == 0)
+                throw;
+            throw std::runtime_error("line " + std::to_string(line) + ": " + e.what());
+        }
+    }
 
     explicit operator bool() const { return kind != None; }
     const Json &operator[](const char *key) const
@@ -37,25 +49,23 @@ struct Json {
     static Json parse(const std::string &text)
     {
         const char *p = text.c_str(), *end = p + text.size();
+        unsigned line = 1;
         try {
-            auto out = value(p, end, 0);
-            space(p, end);
+            auto out = value(p, end, 0, line);
+            space(p, end, line);
             if (p != end)
                 throw std::runtime_error("text after the end");
             return out;
         } catch (const std::runtime_error &e) {
-            unsigned line = 1;
-            for (auto at = text.c_str(); at < p; ++at)
-                line += *at == '\n';
             throw std::runtime_error("line " + std::to_string(line) + ": " + e.what());
         }
     }
 
   private:
-    static void space(const char *&p, const char *end)
+    static void space(const char *&p, const char *end, unsigned &line)
     {
         while (p < end && (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t'))
-            ++p;
+            line += *p++ == '\n';
     }
     static std::string word(const char *&p, const char *end)
     {
@@ -70,12 +80,13 @@ struct Json {
         ++p;
         return out;
     }
-    static Json value(const char *&p, const char *end, int depth)
+    static Json value(const char *&p, const char *end, int depth, unsigned &line)
     {
         if (depth > 12)
             throw std::runtime_error("too deep");
-        space(p, end);
+        space(p, end, line);
         Json out;
+        out.line = line;
         if (p == end)
             throw std::runtime_error("nothing there");
         if (*p == '"') {
@@ -86,24 +97,24 @@ struct Json {
             const char close = map ? '}' : ']';
             out.kind = map ? Map : List;
             ++p;
-            space(p, end);
+            space(p, end, line);
             while (p < end && *p != close) {
                 if (map) {
-                    space(p, end);
+                    space(p, end, line);
                     if (p == end || *p != '"')
                         throw std::runtime_error("a name is missing");
                     auto key = word(p, end);
-                    space(p, end);
+                    space(p, end, line);
                     if (p == end || *p++ != ':')
                         throw std::runtime_error("a colon is missing");
-                    out.map[key] = value(p, end, depth + 1);
+                    out.map[key] = value(p, end, depth + 1, line);
                 } else {
-                    out.list.push_back(value(p, end, depth + 1));
+                    out.list.push_back(value(p, end, depth + 1, line));
                 }
-                space(p, end);
+                space(p, end, line);
                 if (p < end && *p == ',') {
                     ++p;
-                    space(p, end);
+                    space(p, end, line);
                     if (p < end && *p == close)
                         throw std::runtime_error("a comma too many");
                 } else if (p == end || *p != close) {
