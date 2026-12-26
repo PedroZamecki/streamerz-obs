@@ -3,6 +3,7 @@
 #include "inference.h"
 #include "looks.h"
 #include "preview.h"
+#include "../src/memory.h"
 #include <obs-websocket-api.h>
 #include <util/platform.h>
 #ifdef __GLIBC__
@@ -48,6 +49,9 @@ static void end(void *worker)
     malloc_trim(0);
 #endif
 }
+
+// Set only during the nested render of a private copy, on the graphics thread.
+static thread_local obs_source_t *copying;
 
 struct Filter {
     obs_source_t *self;
@@ -218,21 +222,34 @@ struct Filter {
         return seen;
     }
 
-    void draw()
+    void draw(obs_source_t *camera = nullptr, unsigned width = 0, unsigned height = 0)
     {
         auto now = clock_ns();
-        auto target = obs_filter_get_target(self), parent = obs_filter_get_parent(self);
+        auto target = camera ? camera : obs_filter_get_target(self);
+        auto parent = camera ? camera : obs_filter_get_parent(self);
+        if (!camera && copying && parent == copying)
+            return obs_source_skip_video_filter(self);
+        auto plain = [&] {
+            if (!camera)
+                return obs_source_skip_video_filter(self);
+            copying = camera;
+            gs_projection_push();
+            gs_ortho(0, float(obs_source_get_width(camera)), 0, float(obs_source_get_height(camera)), -100, 100);
+            obs_source_video_render(camera);
+            gs_projection_pop();
+            copying = nullptr;
+        };
         const bool follow = tracks();
         if ((layers.empty() && !follow) || !target || !parent || !obs_source_showing(parent) || now < retry)
-            return obs_source_skip_video_filter(self);
-        auto tw = obs_source_get_width(target), th = obs_source_get_height(target);
+            return plain();
+        auto tw = camera ? width : obs_source_get_width(target), th = camera ? height : obs_source_get_height(target);
         if (w != tw || h != th) {
             stop();
             w = tw;
             h = th;
         }
         if (!w || !h)
-            return obs_source_skip_video_filter(self);
+            return plain();
         // A source shown twice is drawn twice in a frame; time passes once.
         float dt = last && now > last ? std::min(float(now - last) * 1e-9f, .1f) : 0;
         if (dt > 0 && dt < .002f)
@@ -246,7 +263,7 @@ struct Filter {
                     worker = std::make_unique<Worker>(factory);
                 } catch (...) {
                     fail(now);
-                    return obs_source_skip_video_filter(self);
+                    return plain();
                 }
             }
 #ifdef _WIN32
@@ -255,7 +272,7 @@ struct Filter {
             const bool idle = worker->read(result);
             if (result.failed || !capture.poll(*worker, now)) {
                 fail(now);
-                return obs_source_skip_video_filter(self);
+                return plain();
             }
             sample = idle && !capture.staged && now >= capture.next;
             if (result.time) {
@@ -266,7 +283,11 @@ struct Filter {
             }
         }
         light += ((result.light > 0 ? result.light : .5f) - light) * std::min(1.f, dt * 3);
-        edges(move(now, dt));
+        auto seen = move(now, dt);
+        if (camera)
+            active = seen;
+        else
+            edges(seen);
         Tone tone;
         bool there = false;
         for (auto &f : shown)
@@ -281,21 +302,21 @@ struct Filter {
             tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
         }
         if (!sample && !there && !tone)
-            return obs_source_skip_video_filter(self);
-        auto image = render(full, w, h, [&] { obs_source_skip_video_filter(self); });
+            return plain();
+        auto image = render(full, w, h, [&] { plain(); });
         bool expressions = (events & ((1u << Count) - 1)) != 0;
         for (auto &l : layers)
             expressions |= l.look->expressions();
         if (!image || !scene.ready() || (sample && !capture.take(scene, image, w, h, now, result, faces, expressions))) {
             fail(now);
-            return obs_source_skip_video_filter(self);
+            return plain();
         }
         if (tone) {
             auto raw = image;
             image = render(colored, w, h, [&] { scene.toned(raw, tone); });
             if (!image) {
                 fail(now);
-                return obs_source_skip_video_filter(self);
+                return plain();
             }
         }
         if (there)
@@ -492,6 +513,8 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
     obs_data_set_string(out, "state", "ready");
 }
 
+#include "try_on.h"
+
 static void request(obs_data_t *in, obs_data_t *out, void *)
 {
     Request call;
@@ -506,14 +529,15 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     if (call.op == "looks")
         return list_looks(in, out);
     const bool off = call.op == "off", write = call.op == "set" || call.op == "add", preview = call.op == "preview";
-    if (!off && !write && !preview && call.op != "status" && call.op != "remove")
+    const bool trying = call.op == "try_on";
+    if (!off && !write && !trying && !preview && call.op != "status" && call.op != "remove")
         return refuse("invalid", "an unknown op");
     long long faces, events;
     if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
         return refuse("invalid", "a number is out of bounds");
     call.faces = int(faces);
     call.events = int(events);
-    if (write || preview) {
+    if (write || preview || trying) {
         std::string why;
         auto list = obs_data_get_array(in, "layers");
         size_t count = obs_data_array_count(list);
@@ -550,6 +574,11 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     if (!camera(parent)) {
         obs_source_release(parent);
         return refuse("no_input", "");
+    }
+    if (trying) {
+        auto state = try_on(parent, in, call);
+        obs_source_release(parent);
+        return refuse(state, "");
     }
     auto filter = obs_source_get_filter_by_name(parent, title);
     if (filter && strcmp(obs_source_get_id(filter), id)) {
@@ -614,6 +643,7 @@ bool obs_module_load()
 void obs_module_unload()
 {
     obs_enter_graphics();
+    face::stop_trying();
     face::Scene::forget();
     obs_leave_graphics();
 }

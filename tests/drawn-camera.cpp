@@ -10,7 +10,7 @@
 
 OBS_DECLARE_MODULE()
 
-constexpr unsigned width = 640, height = 360, rate = 15, count = 8 * rate;
+constexpr unsigned width = 1280, height = 720, rate = 15, count = 8 * rate;
 
 struct Camera {
     std::atomic<bool> going{true};
