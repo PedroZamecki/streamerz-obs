@@ -64,6 +64,9 @@ hand over the mouth 12.
 Python 3.10, CMake and the two archives named in [face-dependencies.cmake](../scripts/face-dependencies.cmake), which
 checks what they contain. Archives that are already in the folder, as `model.zip` and `ncnn.zip`, are not fetched again.
 
+`python3 -P scripts/build-face.py` does all of it. A development build of Streamerz runs it when its Install button is
+pressed and there is no add-on yet. By hand, with the tests:
+
 ```sh
 mkdir -p build/face && cd build/face
 cmake -P ../../scripts/face-dependencies.cmake
