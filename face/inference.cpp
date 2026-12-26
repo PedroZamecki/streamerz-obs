@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Google's face detector, landmarks and expressions. The first two run on the graphics card (compute.h) or, without
-// one that can, by ncnn on one thread of the processor. The expressions are too small to be worth a trip there.
+// Google's face detector, landmarks and expressions: what the graphics card found with them (compute.h) or, without
+// one that can, run by ncnn on one thread of the processor.
 #include "inference.h"
 #include "weights.h"
 #include <chrono>
@@ -60,17 +60,6 @@ struct Numbers {
         return found ? found[(c / 4 * plane + i) * 4 + c % 4] : mat.channel(int(c))[i];
     }
 };
-
-// The points the expression model was trained on, in its order.
-constexpr unsigned short told[] = {
-    0,   1,   4,   5,   6,   7,   8,   10,  13,  14,  17,  21,  33,  37,  39,  40,  46,  52,  53,  54,  55,
-    58,  61,  63,  65,  66,  67,  70,  78,  80,  81,  82,  84,  87,  88,  91,  93,  95,  103, 105, 107, 109,
-    127, 132, 133, 136, 144, 145, 146, 148, 149, 150, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163,
-    168, 172, 173, 176, 178, 181, 185, 191, 195, 197, 234, 246, 249, 251, 263, 267, 269, 270, 276, 282, 283,
-    284, 285, 288, 291, 293, 295, 296, 297, 300, 308, 310, 311, 312, 314, 317, 318, 321, 323, 324, 332, 334,
-    336, 338, 356, 361, 362, 365, 373, 374, 375, 377, 378, 379, 380, 381, 382, 384, 385, 386, 387, 388, 389,
-    390, 397, 398, 400, 402, 405, 409, 415, 454, 466, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477};
-static_assert(sizeof(told) / sizeof(*told) == 146);
 
 class Landmarker final : public Tracker
 {
@@ -186,29 +175,39 @@ class Landmarker final : public Tracker
         return true;
     }
 
-    void express(Face &f)
+    void express(const Frame &frame, unsigned slot, Face &f)
     {
-        if (!blendshapes)
-            blendshapes = std::make_unique<Model>(face_blendshapes_graph, face_blendshapes_weights,
-                                                  sizeof(face_blendshapes_weights));
-        constexpr int n = sizeof(told) / sizeof(*told);
-        ncnn::Mat in(n, 2);
-        Point middle;
-        for (auto i : told)
-            middle = middle + f.at[i] * (1.f / n);
-        float reach = 0;
-        for (auto i : told)
-            reach += std::hypot(f.at[i].x - middle.x, f.at[i].y - middle.y) / n;
-        float k = expression_scale / std::max(reach, 1e-3f);
-        for (int i = 0; i < n; ++i) {
-            in.row(0)[i] = (f.at[told[i]].x - middle.x) * k;
-            in.row(1)[i] = (f.at[told[i]].y - middle.y) * k;
+        ncnn::Mat out;
+        const float *found = nullptr;
+        if (!frame.found.empty()) {
+            found = frame.found.data() + (size_t(slot) * Found::face + Found::scores) * 4;
+        } else {
+            if (!blendshapes)
+                blendshapes = std::make_unique<Model>(face_blendshapes_graph, face_blendshapes_weights,
+                                                      sizeof(face_blendshapes_weights));
+            constexpr int n = sizeof(told) / sizeof(*told);
+            ncnn::Mat in(n, 2);
+            Point middle;
+            for (auto i : told)
+                middle = middle + f.at[i] * (1.f / n);
+            float reach = 0;
+            for (auto i : told)
+                reach += std::hypot(f.at[i].x - middle.x, f.at[i].y - middle.y) / n;
+            // Upright, as they are in the cut-out.
+            const float k = expression_scale / std::max(reach, 1e-3f), c = std::cos(frame.crops[slot].angle) * k,
+                        s = std::sin(frame.crops[slot].angle) * k;
+            for (int i = 0; i < n; ++i) {
+                auto p = f.at[told[i]] - middle;
+                in.row(0)[i] = p.x * c + p.y * s;
+                in.row(1)[i] = p.y * c - p.x * s;
+            }
+            auto run = blendshapes->start("points", in);
+            out = output(run, "scores");
+            if (out.w != 52)
+                throw std::runtime_error("invalid expression output");
+            found = out.row(0);
         }
-        auto run = blendshapes->start("points", in);
-        auto out = output(run, "scores");
-        if (out.w != 52)
-            throw std::runtime_error("invalid expression output");
-        auto s = [&](int i) { return 1 / (1 + std::exp(-out.row(0)[i])); };
+        auto s = [&](int i) { return 1 / (1 + std::exp(-found[i])); };
         float left = s(9), right = s(10);
         f.scores[Mouth] = s(25);
         f.scores[Brows] = std::max(s(3), (s(4) + s(5)) / 2);
@@ -250,9 +249,9 @@ class Landmarker final : public Tracker
         seen.light = count ? sum / float(count) / 255 : 0;
         if (frame.expressions) {
             auto start = std::chrono::steady_clock::now();
-            for (auto &f : seen.faces)
-                if (f.serial)
-                    express(f);
+            for (unsigned i = 0; i < limit; ++i)
+                if (seen.faces[i].serial)
+                    express(frame, i, seen.faces[i]);
             seen.expressionUs = unsigned(std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count());
         } else {
             blendshapes.reset();

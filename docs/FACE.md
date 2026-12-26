@@ -10,11 +10,12 @@ of your own in [LOOKS.md](LOOKS.md).
    out of it for each face that is followed, turned so that the eyes are level. Until there is a face it makes a small
    copy of the picture instead, 128 points wide, in turns of the whole and of a part.
 2. The models run there too, as compute shaders of OBS's own OpenGL 4.3 or Direct3D 11: one to find a face, only when
-   one is looked for, and one for its 478 points. The pictures never leave the card. What comes back, some pictures
-   later, is the numbers that were found (`face/compute.h`). OBS never waits for them.
-3. One thread of low priority turns those numbers into a head, and runs the small model of expressions, only when
-   something waits for an expression. A card that can't (older than OpenGL 4.3, or a renderer that is no card at all)
-   sends the cut-outs back instead, and the same thread runs the models with ncnn on the processor.
+   one is looked for, one for its 478 points, and one for its expressions, only when something waits for one. The
+   pictures never leave the card. What comes back, some pictures later, is the numbers that were found
+   (`face/compute.h`). OBS never waits for them.
+3. One thread of low priority turns those numbers into a head. A card that can't (older than OpenGL 4.3, or a renderer
+   that is no card at all) sends the cut-outs back instead, and the same thread runs the models with ncnn on the
+   processor.
 
    Automatic looks 30 times a second on the card, and 15 while the head is still. On the processor it goes up to 60
    when they fit, or 20 on four threads or less. Lightest caps this at 10. Fastest and Glued take each available
@@ -38,9 +39,9 @@ its Iris Xe, while other builds ran. Each number is on top of the same camera wi
 
 | | 1280x720 at 30 | 1920x1080 at 60 |
 | --- | --- | --- |
-| Processor, of all 12 threads, models on the card | 0.14 to 0.35% | 0.6% |
+| Processor, of all 12 threads, models on the card | 0.13 to 0.35% | 0.6% |
 | the same, models on the processor | 1.2 to 1.8% | 1.2 to 3.5% |
-| Graphics time in each picture for the models | 5 ms with the card at its slowest clock, 2 ms at full clock | 3.3 ms |
+| Graphics time in each picture for the models | 5 ms with the card at its slowest clock, 2 ms at full clock, and 1.5 ms more for expressions | 3.3 ms |
 | the same, only the drawing: makeup | 0.24 ms | 0.56 ms |
 | the same, sunglasses | 0.48 ms | 0.72 ms |
 | the same, crown, makeup and hearts together | 0.76 ms | 1.04 ms |
@@ -72,7 +73,7 @@ hand over the mouth 12.
 
 `face/plan.h` reads the same ncnn files as the processor's version and makes a list of jobs of them: a convolution, the
 sum after it and its activation are one. Weights are 16 bit numbers, and places in the card's memory are used again
-once nothing needs what is there. `face/compute.glsl` is one text for both OpenGL and Direct3D. All cameras share the
+once nothing needs what is there. The model of expressions is only matrices, turned between them. `face/compute.glsl` is one text for both OpenGL and Direct3D. All cameras share the
 programs and weights, which are made on the tracker's thread the first time, and go with the last look.
 
 When Windows loses the card (a driver update, a crash of it), all of it is made again on the new one.
@@ -113,7 +114,7 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `inference-test still` | 19 kinds of picture (turned, dark, glasses, a hand, far) and 160 without a face |
 | `inference-test moving` | a moving head, two faces, leaving and coming back |
 | `inference-test cost` | what a look costs |
-| `face-test card` | the models on the card say what ncnn says on the processor, to 0.02 px |
+| `face-test card` | the models on the card say what ncnn says on the processor: points to 0.02 px, expressions to 0.01 |
 | `face-test looks 1/3` | each look against `tests/looks.png`, and that bends leave the background alone |
 | `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
 | `face-test long` | memory after thousands of pictures |

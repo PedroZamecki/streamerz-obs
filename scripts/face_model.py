@@ -305,12 +305,12 @@ if __name__ == '__main__':
         for name in [*MODELS, 'face_blendshapes']:
             param = (folder/(name+'.param')).read_text()
             # MSVC limits a single literal to 16 KiB.
-            header.write(f'static const char {name}_graph[] =\n')
+            header.write(f'inline const char {name}_graph[] =\n')
             for line in param.splitlines():
                 header.write(f'"{line}\\n"\n')
             header.write(';\n')
             data = (folder/(name+'.bin')).read_bytes()
-            header.write(f'alignas(64) static const uint32_t {name}_weights[] = {{\n')
+            header.write(f'alignas(64) inline const uint32_t {name}_weights[] = {{\n')
             for i in range(0,len(data),64):
                 header.write(''.join(f'0x{v:08x},' for v, in struct.iter_unpack('<I',data[i:i+64]))+'\n')
             header.write('};\n')

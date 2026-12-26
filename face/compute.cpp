@@ -15,7 +15,7 @@ namespace face
 {
 namespace
 {
-constexpr const char *kinds[] = {"IMAGE", "POINTS", "AROUND", "EACH", "LIGHT"};
+constexpr const char *kinds[] = {"IMAGE", "POINTS", "AROUND", "EACH", "LIGHT", "TOLD", "TURN", "NORM"};
 static_assert(std::size(kinds) == Programs);
 bool software = false; // tests may use a card that isn't one
 } // namespace
@@ -42,10 +42,13 @@ void Card::make() noexcept
             return;
         try {
             auto p = std::make_unique<Plan>();
+            unsigned kept = 0;
             for (unsigned i = 0; i < limit; ++i) {
+                const unsigned at = i * Found::face;
+                kept = 0;
                 add(*p, face_landmarks_detector_graph, face_landmarks_detector_weights,
                     sizeof(face_landmarks_detector_weights), crop_size, wide_size + i * crop_size, 1, 0,
-                    {{"points", i * Found::face}, {"presence", i * Found::face + Found::presence}}, Found::all, !i);
+                    {{"points", at}, {"presence", at + Found::presence}}, Found::all, kept, !i);
                 if (!i) {
                     Step light{};
                     light.out = Found::light;
@@ -53,12 +56,15 @@ void Card::make() noexcept
                     light.outW = light.outH = light.outS = 1;
                     p->jobs.push_back({Light, light});
                 }
-                until[i + 1] = p->jobs.size();
+                until[2 * i + 1] = p->jobs.size();
+                add_expressions(*p, face_blendshapes_weights, sizeof(face_blendshapes_weights), told, expression_scale, at,
+                                at + Found::scores, Found::all, kept, !i);
+                until[2 * i + 2] = p->jobs.size();
             }
             add(*p, face_detector_graph, face_detector_weights, sizeof(face_detector_weights), wide_size, 0, 2, -1,
                 {{"score16", Found::score16}, {"score8", Found::score8}, {"box16", Found::box16}, {"box8", Found::box8}},
-                Found::all, true);
-            until[limit + 1] = p->jobs.size();
+                Found::all, kept, true);
+            until.back() = p->jobs.size();
             plan = std::move(p);
             build();
             // The card has its own copy now.
@@ -206,10 +212,13 @@ bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
         }
     };
     for (unsigned i = 0; i < about.faces; ++i)
-        if (about.crops[i].side > 0)
-            part(i);
+        if (about.crops[i].side > 0) {
+            part(2 * i);
+            if (about.expressions)
+                part(2 * i + 1);
+        }
     if (about.wide.side > 0)
-        part(limit);
+        part(2 * limit);
     context->CSSetUnorderedAccessViews(0, 1, &nowhere, nullptr);
     context->CSSetShaderResources(0, 2, none);
     context->CSSetShader(nullptr, nullptr, 0);
@@ -376,10 +385,13 @@ bool Card::run(gs_texture_t *cuts, const Frame &about, Answer &answer)
         }
     };
     for (unsigned i = 0; i < about.faces; ++i)
-        if (about.crops[i].side > 0)
-            part(i);
+        if (about.crops[i].side > 0) {
+            part(2 * i);
+            if (about.expressions)
+                part(2 * i + 1);
+        }
     if (about.wide.side > 0)
-        part(limit);
+        part(2 * limit);
     glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
     glBindBuffer(GL_COPY_READ_BUFFER, room);
     if (!answer.buffer) {

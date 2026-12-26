@@ -559,13 +559,15 @@ static void test_card()
     check(card->ready(), "the models are on the card");
     constexpr unsigned side = face::crop_size, wide = face::wide_size;
     face::Card::Answer answer;
-    float worst = 0, light = 0;
+    float worst = 0, light = 0, words = 0, most = 0;
     unsigned faces = 0, found = 0;
     for (int n = 0; n < 4; ++n) {
         face::Frame f;
         f.time = 1;
         f.w = f.h = 4 * side;
         f.faces = 3;
+        f.expressions = true;
+        f.crops[0].angle = .2f * float(n); // read upright by both
         f.pixels.assign(size_t(face::Frame::rows(3)) * side * 4, 40);
         // The third place has no face in it, so that one is looked for as well.
         for (unsigned i = 0; i < 3; ++i) {
@@ -583,7 +585,7 @@ static void test_card()
             for (unsigned y = 0; y < size; ++y)
                 memcpy(f.pixels.data() + ((i < 2 ? wide + i * side : 0) + y) * side * 4, pixels.data() + y * size, size * 4);
             if (i < 2)
-                f.crops[i] = {side / 2.f, side / 2.f, float(side), 0};
+                f.crops[i] = {side / 2.f, side / 2.f, float(side), f.crops[i].angle};
         }
         f.crops[1].x = 90; // or both are the same face
         f.crops[1].side = 128;
@@ -613,15 +615,18 @@ static void test_card()
             faces += a.serial > 0;
             for (unsigned k = 0; a.serial && k < face::points; ++k)
                 worst = std::max(worst, (a.at[k] - b.at[k]).length());
+            for (unsigned k = 0; k < face::Count; ++k)
+                words = std::max(words, std::abs(a.scores[k] - b.scores[k])), most = std::max(most, b.scores[k]);
             auto &c = by_processor.next[i], &d = by_card.next[i];
             check((c.side > 0) == (d.side > 0), "the same places to look at next");
             found += c.side > 0;
             worst = std::max(worst, std::hypot(c.x - d.x, c.y - d.y) + std::abs(c.side - d.side));
         }
     }
-    printf("  %u faces and %u places, at most %.4f px and %.4f of light apart\n", faces, found, worst, light);
-    check(faces >= 4 && found >= 1, "there were faces to compare");
-    check(worst < .02f && light < .01f, "the card says what the processor says");
+    printf("  %u faces and %u places, at most %.4f px, %.4f of light and %.4f of an expression (up to %.2f) apart\n", faces, found, worst, light,
+           words, most);
+    check(faces >= 4 && found >= 1 && most > .3f, "there were faces to compare");
+    check(worst < .02f && light < .01f && words < .01f, "the card says what the processor says");
     obs_enter_graphics();
     answer.clear();
     card = nullptr;

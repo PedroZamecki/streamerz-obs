@@ -13,7 +13,7 @@
 
 namespace face
 {
-enum Program : unsigned { FromImage, Points, Around, Each, Light, Programs };
+enum Program : unsigned { FromImage, Points, Around, Each, Light, Told, Turn, Norm, Programs };
 
 struct Step {
     // Read as uvec4 p[6] by compute.glsl, which names each of them.
@@ -21,7 +21,7 @@ struct Step {
     uint32_t out, outW, outH, outS;
     uint32_t size, stride, pad, weights;
     uint32_t bias, act, slope, skip;
-    uint32_t skipS, skipHalf, row, unused;
+    uint32_t skipS, skipHalf, row, skipPlane;
     float scale, shift, rest[2];
     // By `outS`.
     unsigned groups() const { return (outW * outH + 63) / 64; }
@@ -64,11 +64,8 @@ struct Wanted {
     unsigned at;
 };
 
-// `size` is the side of the picture it looks at, from `row` of the cut-outs on. What it finds goes to the places
-// in `outputs`. The jobs keep their own things from `room` on.
-inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t bytes, unsigned size, unsigned row,
-                float scale, float shift, std::initializer_list<Wanted> outputs, unsigned scratch, bool with_weights)
-{
+// What both kinds of model are put together with.
+struct Builder {
     struct Tensor {
         unsigned w, h, c, at = 0;
         size_t made = 0, used = 0;
@@ -81,43 +78,76 @@ inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t byte
         unsigned size = 0, stride = 0, pad = 0, weights = 0, bias = 0, slope = 0, act = 0;
         bool half = false;
     };
+    Plan &plan;
+    const uint8_t *cursor, *end;
+    // Weights are the same for every face: they are kept once, and the others get where that was.
+    unsigned &kept;
+    const bool with_weights;
+    std::vector<Tensor> tensors;
+    std::vector<Made> made;
+
+    [[noreturn]] static void bad(const char *why) { throw std::runtime_error(why); }
+    const uint8_t *take(size_t n)
+    {
+        if (size_t(end - cursor) < n)
+            bad("short face model");
+        auto p = cursor;
+        cursor += n;
+        return p;
+    }
+    unsigned keep(size_t fours)
+    {
+        unsigned at = kept;
+        kept += unsigned(fours);
+        if (with_weights)
+            plan.weights.resize(size_t(kept) * 4);
+        return at;
+    }
+    void put(unsigned at, unsigned i, float f)
+    {
+        if (with_weights)
+            plan.weights[size_t(at) * 4 + i] = half(f);
+    }
+    std::vector<float> read(unsigned n)
+    {
+        std::vector<float> all(n);
+        std::memcpy(all.data(), take(size_t(n) * 4), size_t(n) * 4);
+        return all;
+    }
+    unsigned floats(unsigned n)
+    {
+        auto all = read(n);
+        unsigned at = keep((n + 3) / 4);
+        for (unsigned i = 0; i < n; ++i)
+            put(at, i, all[i]);
+        return at;
+    }
+    int tensor(unsigned w, unsigned h, unsigned c)
+    {
+        tensors.push_back({w, h, c});
+        return int(tensors.size()) - 1;
+    }
+    void place(unsigned scratch, unsigned row, float scale, float shift);
+};
+
+// `size` is the side of the picture it looks at, from `row` of the cut-outs on. What it finds goes to the places
+// in `outputs`. The jobs keep their own things from `scratch` on.
+inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t bytes, unsigned size, unsigned row,
+                float scale, float shift, std::initializer_list<Wanted> outputs, unsigned scratch, unsigned &kept,
+                bool with_weights)
+{
     // A value of the graph: a tensor, or one read at half its size by the job that adds it.
     struct Value {
         int tensor;
         bool half = false;
         int job = -1;
     };
-    std::vector<Tensor> tensors;
-    std::vector<Made> made;
+    auto start = reinterpret_cast<const uint8_t *>(data);
+    Builder b{plan, start, start + bytes, kept, with_weights, {}, {}};
+    auto &tensors = b.tensors;
+    auto &made = b.made;
     std::map<std::string, Value> values;
-    auto bad = [](const char *why) { throw std::runtime_error(why); };
-    const auto *cursor = reinterpret_cast<const uint8_t *>(data), *end = cursor + bytes;
-    auto take = [&](size_t n) {
-        if (size_t(end - cursor) < n)
-            bad("short face model");
-        auto p = cursor;
-        cursor += n;
-        return p;
-    };
-    // Weights are the same for every face, so only the first time they are kept. The places are counted each time.
-    unsigned kept = with_weights ? unsigned(plan.weights.size() / 4) : 0;
-    auto keep = [&](size_t fours) {
-        unsigned at = kept;
-        kept += unsigned(fours);
-        if (with_weights)
-            plan.weights.resize(size_t(kept) * 4);
-        return at;
-    };
-    auto floats = [&](unsigned n) {
-        auto from = take(n * 4);
-        unsigned at = keep((n + 3) / 4);
-        for (unsigned i = 0; with_weights && i < n; ++i) {
-            float f;
-            std::memcpy(&f, from + 4 * i, 4);
-            plan.weights[size_t(at) * 4 + i] = half(f);
-        }
-        return at;
-    };
+    auto bad = Builder::bad;
 
     std::istringstream text(graph);
     std::string line;
@@ -154,13 +184,13 @@ inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t byte
                 bad("unexpected face model");
             const unsigned w = same ? (t.w + stride - 1) / stride : (t.w - k) / stride + 1;
             const unsigned over = same ? unsigned(std::max(0, int((w - 1) * stride + k) - int(t.w))) : 0;
-            Made m{each ? Each : !first.tensor ? FromImage : k == 1 ? Points : Around, first.tensor, int(tensors.size())};
+            Builder::Made m{each ? Each : !first.tensor ? FromImage : k == 1 ? Points : Around, first.tensor, int(tensors.size())};
             m.size = k;
             m.stride = stride;
             m.pad = over / 2;
             const unsigned from = t.c, inS = t.slices(), outS = (c + 3) / 4, count = unsigned(with[6]);
-            take(4); // the mark of 16 bit weights
-            auto weights = take((size_t(count) * 2 + 3) / 4 * 4);
+            b.take(4); // the mark of 16 bit weights
+            auto weights = b.take((size_t(count) * 2 + 3) / 4 * 4);
             if (count != (each ? c : c * from) * k * k)
                 bad("unexpected face weights");
             auto at = [&](size_t i) {
@@ -169,20 +199,20 @@ inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t byte
                 return v;
             };
             if (each) {
-                m.weights = keep(size_t(outS) * k * k);
+                m.weights = b.keep(size_t(outS) * k * k);
                 for (unsigned i = 0; with_weights && i < c; ++i)
                     for (unsigned j = 0; j < k * k; ++j)
                         plan.weights[(size_t(m.weights) + i / 4 * k * k + j) * 4 + i % 4] = at(size_t(i) * k * k + j);
             } else {
                 // For each four that come out: each place around, each four that go in, a matrix.
-                m.weights = keep(size_t(outS) * k * k * inS * 4);
+                m.weights = b.keep(size_t(outS) * k * k * inS * 4);
                 for (unsigned o = 0; with_weights && o < c; ++o)
                     for (unsigned i = 0; i < from; ++i)
                         for (unsigned j = 0; j < k * k; ++j)
                             plan.weights[(size_t(m.weights) + ((size_t(o / 4) * k * k + j) * inS + i / 4) * 4 + i % 4) * 4 +
                                          o % 4] = at((size_t(o) * from + i) * k * k + j);
             }
-            m.bias = floats(c);
+            m.bias = b.floats(c);
             tensors.push_back({w, w, c});
             values[out[0]] = {m.out, false, int(made.size())};
             made.push_back(m);
@@ -192,7 +222,7 @@ inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t byte
             auto &m = made[size_t(first.job)];
             m.act = kind == "ReLU" ? 1 : 2;
             if (m.act == 2)
-                m.slope = floats(t.c);
+                m.slope = b.floats(t.c);
             values[out[0]] = first;
         } else if (kind == "Pooling") {
             if (first.half)
@@ -212,13 +242,19 @@ inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t byte
             bad("unknown face layer");
         }
     }
-    if (cursor != end)
+    if (b.cursor != b.end)
         bad("long face model");
     for (auto &o : outputs) {
         auto &t = tensors[size_t(values.at(o.name).tensor)];
         t.fixed = true;
         t.at = o.at;
     }
+    b.place(scratch, row, scale, shift);
+}
+
+// Finds each a place and makes the jobs.
+inline void Builder::place(unsigned scratch, unsigned row, float scale, float shift)
+{
     for (size_t i = 0; i < made.size(); ++i) {
         tensors[size_t(made[i].out)].made = i;
         for (int t : {made[i].in, made[i].skip})
@@ -256,12 +292,103 @@ inline void add(Plan &plan, const char *graph, const uint32_t *data, size_t byte
         s.bias = m.bias, s.act = m.act, s.slope = m.slope;
         if (m.skip >= 0) {
             auto &skip = tensors[size_t(m.skip)];
-            if (skip.w != out.w * (m.half ? 2 : 1))
+            if (skip.w != out.w * (m.half ? 2 : 1) && (m.half || skip.w < out.w || out.h > 1))
                 bad("unexpected face sum");
-            s.skip = skip.at, s.skipS = skip.slices(), s.skipHalf = m.half;
+            s.skip = skip.at, s.skipS = skip.slices(), s.skipHalf = m.half, s.skipPlane = skip.w * skip.h;
         }
         s.row = row, s.scale = scale, s.shift = shift;
         plan.jobs.push_back({m.program, s});
     }
+}
+
+// The model of expressions: 146 points become 96 words of 64 numbers and one that gathers the answer, which four
+// times are mixed with each other and then each by itself. `told` are the points it wants, found at `points`.
+template <size_t n>
+inline void add_expressions(Plan &plan, const uint32_t *data, size_t bytes, const unsigned short (&told)[n], float reach,
+                            unsigned points, unsigned output, unsigned scratch, unsigned &kept, bool with_weights)
+{
+    constexpr unsigned words = 97, wide = 64, scores = 52;
+    auto start = reinterpret_cast<const uint8_t *>(data);
+    Builder b{plan, start, start + bytes, kept, with_weights, {}, {}};
+    // One matrix, as a job of single points: of the `w` first of them, and only the first `some` of what comes out.
+    auto dense = [&](int in, unsigned c, bool relu, unsigned w, int skip = -1, unsigned some = 0) {
+        const auto from = b.tensors[size_t(in)];
+        b.take(4); // the mark of 16 bit weights
+        auto weights = b.take((size_t(c) * from.c * 2 + 3) / 4 * 4);
+        const unsigned bias = b.floats(c);
+        c = some ? some : c;
+        Builder::Made m{Points, in, b.tensor(w, 1, c), skip};
+        m.size = m.stride = 1;
+        m.act = relu;
+        m.weights = b.keep(size_t((c + 3) / 4) * from.slices() * 4);
+        for (unsigned o = 0; with_weights && o < c; ++o)
+            for (unsigned i = 0; i < from.c; ++i)
+                std::memcpy(&plan.weights[(size_t(m.weights) + (size_t(o / 4) * from.slices() + i / 4) * 4 + i % 4) * 4 + o % 4],
+                            weights + 2 * (size_t(o) * from.c + i), 2);
+        m.bias = bias;
+        b.made.push_back(m);
+        return m.out;
+    };
+    const unsigned nothing = b.keep(wide / 4); // a bias of zero
+    // Rows become columns. The first `pad` have only a one in their third number.
+    auto turn = [&](int in, unsigned w, unsigned c, unsigned pad, int skip = -1) {
+        Builder::Made m{Turn, in, b.tensor(w, 1, c), skip};
+        m.pad = pad;
+        m.bias = nothing;
+        b.made.push_back(m);
+        return m.out;
+    };
+    auto norm = [&](int in, bool turned, unsigned w) {
+        const auto from = b.tensors[size_t(in)];
+        Builder::Made m{Norm, in, turned ? b.tensor(w, 1, from.w) : b.tensor(w, 1, from.c)};
+        m.size = turned;
+        m.weights = b.floats(from.c);
+        m.slope = b.floats(from.c);
+        b.made.push_back(m);
+        return m.out;
+    };
+
+    const unsigned list = b.keep((n + 3) / 4);
+    for (unsigned i = 0; i < n; ++i)
+        b.put(list, i, told[i]);
+    const int all = b.tensor(1, 1, 1);
+    b.tensors[0].fixed = true;
+    b.tensors[0].at = points;
+    Builder::Made first{Told, all, b.tensor(2, 1, unsigned(n))};
+    first.weights = list;
+    first.size = unsigned(n);
+    b.made.push_back(first);
+    int at = turn(dense(first.out, words - 1, false, 2), words, 3, 1);
+    // The word that gathers comes from the weights, not from the points: a third number that only it has makes it.
+    {
+        b.take(4);
+        std::vector<uint16_t> weights(wide * 2);
+        std::memcpy(weights.data(), b.take(weights.size() * 2), weights.size() * 2);
+        const auto bias = b.read(wide), token = b.read(wide);
+        Builder::Made m{Points, at, b.tensor(words, 1, wide)};
+        m.size = m.stride = 1;
+        m.weights = b.keep(wide / 4 * 4);
+        m.bias = b.keep(wide / 4);
+        for (unsigned o = 0; o < wide; ++o) {
+            b.put(m.bias, o, bias[o]);
+            b.put(m.weights + o / 4 * 4 + 2, o % 4, token[o] - bias[o]);
+            for (unsigned i = 0; with_weights && i < 2; ++i)
+                plan.weights[(size_t(m.weights) + o / 4 * 4 + i) * 4 + o % 4] = weights[o * 2 + i];
+        }
+        b.made.push_back(m);
+        at = m.out;
+    }
+    // The answer is read from the first word, so at the end nothing is made of the others.
+    for (int i = 0; i < 4; ++i) {
+        const unsigned left = i < 3 ? words : 1;
+        at = turn(dense(dense(norm(at, true, wide), 384, true, wide), words, false, wide, -1, left), left, wide, 0, at);
+        at = dense(dense(norm(at, false, left), 256, true, left), wide, false, left, at);
+    }
+    const int last = dense(at, scores, false, 1);
+    b.tensors[size_t(last)].fixed = true;
+    b.tensors[size_t(last)].at = output;
+    if (b.cursor != b.end)
+        b.bad("long face model");
+    b.place(scratch, 0, reach, 1.01327896e-06f);
 }
 } // namespace face

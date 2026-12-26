@@ -25,19 +25,19 @@ class Card
     std::atomic<bool> made{false}, bad{false};
     std::once_flag once;
     std::unique_ptr<Plan> plan;
-    // Where the jobs of each face end in the plan, and at last those that look for one.
-    std::array<size_t, limit + 2> until{};
+    // Where the jobs of each face end in the plan, then those of its expressions, and at last those that look for one.
+    std::array<size_t, 2 * limit + 2> until{};
 #ifdef _WIN32
     ID3D11Device *device = nullptr;
     ID3D11DeviceContext *context = nullptr;
-    ID3D11ComputeShader *programs[5]{};
+    ID3D11ComputeShader *programs[8]{};
     std::vector<ID3D11Buffer *> steps;
     ID3D11Buffer *kept = nullptr, *room = nullptr;
     ID3D11ShaderResourceView *weights = nullptr;
     ID3D11UnorderedAccessView *work = nullptr;
 #else
     void *display = nullptr, *context = nullptr;
-    unsigned programs[5]{}, kept = 0, room = 0, steps = 0;
+    unsigned programs[8]{}, kept = 0, room = 0, steps = 0;
     size_t stride = 0;
 #endif
     void build();
