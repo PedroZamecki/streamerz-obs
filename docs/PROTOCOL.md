@@ -184,6 +184,15 @@ collection.
 | remove | source, key | takes one off |
 | off | source | takes all off and the filter away |
 | preview | layers, turn, tilt, doing | a picture of these on a drawn head, never of the camera |
+| try_on | source, layers, faces, name? | open or update the local window's private camera view |
+
+Only the window uses `try_on`. With no name it opens a single view and returns its random shared memory
+`name` and `revision`. With that name and the same camera it replaces the private looks. No picture is
+returned. The window opens the memory and unlinks its name on Linux before asking for the first frame.
+The header and two BGRA slots follow the scene view format, with a close flag at byte 32 and the two
+slots' revisions at bytes 40 and 48 (aligned 64-bit words). Writing 1 at byte 32 closes the view.
+After two seconds without a request OBS releases it even if the reader crashed. No filter is added to
+the source and the copy emits no events.
 
 `source` is the name of the camera in OBS. A layer:
 
