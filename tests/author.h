@@ -5,7 +5,7 @@ static int author(int argc, char **argv)
 {
     if (argc < 3)
         return 2;
-    std::string path = face::asset_name(std::filesystem::absolute(face::asset_path(argv[2])));
+    std::string path = face::asset_name(std::filesystem::absolute(argv[2]));
     unsigned cues = 0;
     try {
         auto look = face::design_file(path);

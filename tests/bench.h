@@ -204,7 +204,7 @@ static int bench(int count, char **args)
         for (std::string id; std::getline(in, id, ',');) {
             auto item = obs_data_create();
             if (!id.empty() && id.front() == '@') {
-                auto path = face::asset_name(std::filesystem::absolute(face::asset_path(id.substr(1))));
+                auto path = face::asset_name(std::filesystem::absolute(id.substr(1)));
                 obs_data_set_string(item, "design", path.c_str());
             } else {
                 obs_data_set_string(item, "look", id.c_str());
