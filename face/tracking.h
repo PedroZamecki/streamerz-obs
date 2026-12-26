@@ -316,12 +316,14 @@ struct Motion {
 struct Rate {
     static constexpr unsigned steps[] = {5, 10, 15, 30};
     unsigned step = 2, good = 0;
+    float took = 0; // mean of `wall`: one slow look says little
     unsigned hz() const { return steps[step]; }
     // `cpu` is the work itself, `wall` what it took with other programs in the way.
     void sample(float cpu, float wall, unsigned threads)
     {
+        took = took > 0 ? took + (wall - took) * .15f : wall;
         auto fits = [&](unsigned hz, float slack) {
-            return cpu * hz < 50 * float(std::clamp(threads, 2u, 12u)) * slack && wall * hz < 500 * slack;
+            return cpu * float(hz) < 50 * float(std::clamp(threads, 2u, 12u)) * slack && took * float(hz) < 700 * slack;
         };
         if (!fits(hz(), 1)) {
             if (step)

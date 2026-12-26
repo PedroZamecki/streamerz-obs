@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The face filter in an isolated libobs, on a drawn head. Parts, to run side by side:
-//   looks [DIR]   each look against its saved picture, and what it may not touch. With DIR, saves the pictures.
+//   looks [1/3]   each look against its saved picture, and what it may not touch; or a part of them
+//   looks DIR     saves the pictures
 //   life          off, hidden, bad requests, failures, events, closing in the middle
 //   long [N]      N pictures, and the memory after them
 //   bench ...     what it costs here (docs/FACE.md)
@@ -22,6 +23,7 @@ static std::mutex event_lock;
 
 static void scripted()
 {
+    face::by_hand = true;
     face::clock_ns = [] { return now.load(); };
     face::factory = []() -> std::unique_ptr<face::Tracker> { return std::make_unique<Script>(); };
     face::emit = [](const char *source, const char *what) {
@@ -82,8 +84,11 @@ static std::vector<uint32_t> shrunk(const std::vector<uint32_t> &from)
     return out;
 }
 
-static void test_looks(const char *folder)
+// `share` as 1/3: the first of three parts.
+static void test_looks(const char *share)
 {
+    unsigned part = 1, parts = 1;
+    const char *folder = share && sscanf(share, "%u/%u", &part, &parts) != 2 ? share : nullptr;
     scripted();
     open();
     obs_source_inc_showing(camera);
@@ -100,6 +105,10 @@ static void test_looks(const char *folder)
     bool good = true;
     unsigned at = 0;
     for (auto &[id, text] : all) {
+        if (at / 2 % parts != part - 1) {
+            at += 2;
+            continue;
+        }
         for (bool turned : {false, true}) {
             auto head = acting(text, turned);
             auto raw = pose(head);
@@ -158,7 +167,7 @@ static void test_looks(const char *folder)
     if (folder)
         write(std::string(folder) + "/looks.ppm", sheet, across * cell, rows * cell);
     check(good, "every look as saved");
-    printf("%zu looks, in front and turned\n", all.size());
+    printf("%zu looks, in front and turned, part %u of %u\n", all.size(), part, parts);
     obs_source_dec_showing(camera);
     ask("{\"op\":\"off\"}");
 }
@@ -176,8 +185,12 @@ static unsigned threads()
 }
 static void settle()
 {
-    // OBS's own thread ticks sources and ends what was taken off.
+    // OBS ticks without drawing, and ends what was taken off.
     for (unsigned i = 0; i < 200 && alive; ++i) {
+        obs_enter_graphics();
+        if (auto f = camera ? filter() : nullptr)
+            f->tick();
+        obs_leave_graphics();
         os_sleep_ms(10);
         obs_wait_for_destroy_queue();
     }

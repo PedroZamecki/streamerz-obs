@@ -101,6 +101,8 @@ static std::vector<uint32_t> frame(bool read = true)
     static gs_stagesurf_t *copy;
     std::vector<uint32_t> pixels;
     obs_enter_graphics();
+    if (auto f = face::by_hand ? filter() : nullptr)
+        f->tick();
     if (!output)
         output = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
     if (copy && (gs_stagesurface_get_width(copy) != w || gs_stagesurface_get_height(copy) != h)) {
@@ -132,24 +134,30 @@ static std::vector<uint32_t> frame(bool read = true)
     obs_leave_graphics();
     return pixels;
 }
-// Draws for some pictures of 1/30 s, each time letting the tracker end, so that every run is the same.
+// Draws for some pictures of 1/30 s. When waiting, each copy is ready for the next picture and each look has its
+// answer before it, so that every run is the same on every computer.
 static void run(unsigned pictures, bool wait = true)
 {
+    auto staged = [] {
+        auto f = filter();
+        obs_enter_graphics();
+        auto at = f ? f->capture.staged : 0;
+        obs_leave_graphics();
+        return at;
+    };
     for (unsigned i = 0; i < pictures; ++i) {
         now += 33333333;
         auto before = looks.load();
-        frame(false);
-        // A copy that was staged is read by the next drawing; what was read gets its answer first.
-        for (unsigned k = 0; wait && k < 400; ++k) {
-            auto f = filter();
-            obs_enter_graphics();
-            bool busy = f && f->worker && !f->capture.staged && looks == before && f->result.time == 0;
-            obs_leave_graphics();
-            if (!busy)
-                break;
+        auto at = wait ? staged() : 0;
+        frame(wait);
+        if (!wait) {
             os_sleep_ms(1);
+            continue;
         }
-        os_sleep_ms(1);
+        for (unsigned k = 0; at && staged() != at && looks == before && k < 1000; ++k)
+            os_sleep_ms(1);
+        if (at)
+            os_sleep_ms(1);
     }
 }
 static void write(const std::string &path, const std::vector<uint32_t> &pixels, unsigned width, unsigned height)
@@ -168,6 +176,7 @@ static void write(const std::string &path, const std::vector<uint32_t> &pixels, 
 static void close()
 {
     obs_source_release(camera);
+    camera = nullptr;
     obs_wait_for_destroy_queue();
     obs_enter_graphics();
     gs_texture_destroy(picture);

@@ -16,7 +16,8 @@ constexpr char id[] = "streamerz_face", title[] = "Streamerz face filters";
 constexpr unsigned found_event = Count, lost_event = Count + 1, events_all = (1u << (Count + 2)) - 1, most_layers = 12;
 static obs_websocket_vendor vendor;
 static Factory factory = cpu_tracker;
-// Tests move the time by hand.
+// Tests move the time by hand, and tick when they draw.
+static bool by_hand = false;
 static uint64_t (*clock_ns)() = os_gettime_ns;
 // All that ever leaves about a face: which camera, and one word.
 static void (*emit)(const char *source, const char *what) = [](const char *source, const char *what) {
@@ -570,7 +571,10 @@ bool obs_module_load()
         proc_handler_add(obs_source_get_proc_handler(s), "void face_control(ptr request)", face::control, f);
         return f;
     };
-    info.video_tick = [](void *data, float) { static_cast<face::Filter *>(data)->tick(); };
+    info.video_tick = [](void *data, float) {
+        if (!face::by_hand)
+            static_cast<face::Filter *>(data)->tick();
+    };
     info.video_render = [](void *data, gs_effect_t *) { static_cast<face::Filter *>(data)->draw(); };
     info.destroy = [](void *data) {
         auto f = static_cast<face::Filter *>(data);
