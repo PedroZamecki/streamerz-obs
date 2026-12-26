@@ -83,6 +83,9 @@ int main()
     } catch (const std::runtime_error &e) {
         require(std::string(e.what()).find("line 3:") == 0, "show the line of the broken part");
     }
+    require(!design(Json::parse(R"({"model":"brass.glb"})"), {}, {}, -1).solid.vertices.empty() &&
+                design(Json::parse(R"({"image":"lynx.png"})"), "/nowhere/look.json", {}, -1).image.w == 900,
+            "a look of the gallery brings its files");
     auto bytes = model();
     Look look;
     Glb{}.load(look, bytes, 100, {});

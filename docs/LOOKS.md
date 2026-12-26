@@ -102,9 +102,6 @@ It needs a card with OpenGL 4.3 or Direct3D 11. On another one it's refused with
 
 64 KiB of text, 96 pieces, 60,000 corners, 16 bends and 8 effects in a look, 12 looks at once.
 
-A built-in look with `"retired": true` stays available by id for saved scenes and edits. The gallery skips it.
-Bunny, Dragon and Glam are retired. The preview generator still supplies pictures for saved scenes.
-
 After changing a look of the gallery, see it with `scripts/face-gallery.sh` ([FACE.md](FACE.md)).
 
 ## Bringing a model
@@ -175,7 +172,7 @@ The last number is the frame count, 2 to 300 for a film. A still is an 800 by 80
 fields see [look.schema.json](look.schema.json). Run `check` to validate the actual assets and geometry.
 In OBS send a layer with `design` set to the absolute path of the JSON file. To apply an edit, send `add`
 again with the same key. A failed edit leaves the last good version on. Inline `art` can use keys, variables
-and shaders. Only a local design can name files.
+and shaders. Only a local design can name files of its own.
 
 ## A shader for the whole picture
 
@@ -191,18 +188,19 @@ the first three values of `gain`. The last adds a multiple of squared distance t
 0 and 1 and keep the original alpha. Each row has four numbers from -4 to 4, or -100 to 100 for wave.
 The program has a fixed instruction budget. It cannot loop, open other textures or compile driver code.
 
-## Six folders to try
+## Designs to start from
 
-These are editable designs. Point `design` at a folder's `look.json` or give that file to `face-test render`.
-They stay outside the module, so an unused sample adds no weight to the installed filter.
+Copy one with the files it names and change it. Lynx, Brass, Petal and Ember are in the gallery. Their pictures and
+models are inside the module, so a copy that keeps the name `lynx.png` or `brass.glb` works without the file.
+Orbit, Veil and Corona are only examples.
 
-| Example | What to change first |
+| Design | What to change first |
 | --- | --- |
-| [Lynx](../examples/lynx/look.json) | Edit the ear drawing in [ears.svg](../examples/lynx/ears.svg), export it as ears.png and adjust its keys. |
-| [Brass](../examples/brass/look.json) | Put another rigid model beside the look and change the file name. Keep the [model credit](../examples/brass/LICENSE.md) when sharing this one. |
+| [Lynx](../face/looks/lynx.json) | Edit the ear drawing in [lynx.svg](../face/looks/lynx.svg), export it as a PNG 900 wide and adjust its keys. |
+| [Brass](../face/looks/brass.json) | Put another rigid model beside the look and change the file name. Keep the [model credit](../face/looks/brass.md) when sharing this one. |
+| [Petal](../face/looks/petal.json) | Move individual freckles and petals on the skin. |
+| [Ember](../face/looks/ember.json) | Edit the colour matrix or slow the wave. No tracking is needed. |
 | [Veil](../examples/veil/look.json) | Pick another lip tint or shorten the outer edge of the eyeliner. |
-| [Petal](../examples/petal/look.json) | Move individual freckles and petals on the skin. |
 | [Corona](../examples/corona/look.json) | Change the arc of the band or the spring on a star. |
-| [Ember](../examples/ember/look.json) | Edit the colour matrix or slow the wave. No tracking is needed. |
 
-To measure one, use `scripts/on-card.sh build/face-test bench 1920 1080 60 5 @examples/lynx/look.json`.
+To measure one, use `scripts/on-card.sh build/face-test bench 1920 1080 60 5 @face/looks/lynx.json`.

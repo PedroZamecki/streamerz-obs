@@ -239,8 +239,11 @@ static void test_life()
     }
     auto listed = ask(R"({"op":"looks"})");
     check(says(listed, "shades") && !obs_source_filter_count(camera), "the list needs no filter");
-    check(!says(listed, "bunny") && !says(listed, "dragon") && !says(listed, "glam"), "retired looks stay out of the gallery");
-    check(says(ask(R"({"op":"looks","look":"glam"})"), "art"), "a retired look can still be edited by id");
+    for (auto id : {"lynx", "brass"}) {
+        auto art = ask(std::string(R"({"op":"looks","look":")") + id + "\"}");
+        check(says(art, "art") && says(ask(std::string(R"({"op":"preview","layers":[{"look":")") + id + "\"}]}"), "\"ready\""),
+              "a look with a file of its own");
+    }
 
     // Looks on the drawn head: no filter, no thread, and the camera is never asked.
     {
@@ -334,7 +337,7 @@ static void test_life()
     check(!alive && frame() == raw, "nothing asked for: no thread");
 
     // Layers: several, one off, one for a time.
-    check(says(ask(R"({"op":"set","layers":[{"look":"crown"},{"look":"glam","opacity":60}]})"), "glam"), "two looks");
+    check(says(ask(R"({"op":"set","layers":[{"look":"crown"},{"look":"natural","opacity":60}]})"), "natural"), "two looks");
     check(says(ask(R"({"op":"add","layers":[{"look":"shades","seconds":2,"size":130,"color":16711680}]})"), "\"left\":2"), "one more, for a time");
     run(30);
     auto three = frame();
@@ -510,7 +513,7 @@ static void test_long(unsigned pictures)
     head.open = 1;
     pose(head);
     active = 1;
-    const char *sets[] = {R"({"op":"set","layers":[{"look":"dragon"},{"look":"glam"},{"look":"noir"}]})",
+    const char *sets[] = {R"({"op":"set","layers":[{"look":"brass"},{"look":"lynx"},{"look":"noir"}]})",
                           R"({"op":"set","layers":[{"look":"rainbow"},{"look":"crown"},{"look":"tiger"}]})",
                           R"({"op":"set","layers":[{"look":"party"},{"look":"big_mouth"}]})"};
     double after = 0;

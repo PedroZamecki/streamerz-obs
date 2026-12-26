@@ -152,7 +152,7 @@ static void measure(const char *name, double seconds, unsigned fps)
 }
 } // namespace bench_
 
-// bench [WIDTH HEIGHT FPS SECONDS [LOOKS]...]: LOOKS as crown,glam
+// bench [WIDTH HEIGHT FPS SECONDS [LOOKS]...]: LOOKS as crown,natural
 static int bench(int count, char **args)
 {
     using namespace bench_;
@@ -167,7 +167,7 @@ static int bench(int count, char **args)
     check(w >= 64 && h >= 64 && w <= 4096 && h <= 4096 && fps && seconds > 0, "bench WIDTH HEIGHT FPS SECONDS LOOKS");
     std::vector<std::string> sets(args + std::min(count, 4), args + count);
     if (sets.empty())
-        sets = {"noir", "natural", "shades", "crown,glam,love"};
+        sets = {"noir", "natural", "shades", "crown,natural,love"};
     Isolated obs(fps, w, h);
     head.cy = .56f;
     pixels = head.pixels(w, h);

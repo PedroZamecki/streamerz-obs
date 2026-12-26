@@ -147,7 +147,7 @@ float4 custom_pixel(Placed v) : TARGET
     float4 c = graded(v);
     float4 p = float4(c.rgb, 1.0);
     float2 d = v.uv.xy - float2(0.5, 0.5);
-    float a = sin(dot(waveRow, float4(v.uv.xy, time, 1.0)));
+    float a = sin(dot(waveRow, float4(v.uv.xy, 0.0, 1.0)));
     float3 rgb = float3(dot(redRow, p), dot(greenRow, p), dot(blueRow, p));
     rgb += gainRow.xyz * a + gainRow.w * dot(d, d);
     return float4(lerp(c.rgb, saturate(rgb), strength), c.a);

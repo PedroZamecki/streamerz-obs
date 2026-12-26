@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Local author assets are read on the control path, never while drawing a frame.
 #pragma once
+#include "art.h"
 #include "glb.h"
 #include <filesystem>
 #include <fstream>

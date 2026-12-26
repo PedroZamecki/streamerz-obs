@@ -88,6 +88,7 @@ struct Filter {
     }
     std::array<Shown, limit> shown{};
     std::map<std::string, Fade> tones;
+    uint64_t passed = 0; // when the pass over the whole picture began, or 0
     unsigned w = 0, h = 0, active = 0;
     float light = .5f;
     uint64_t retry = 0, delay = 0, last = 0;
@@ -373,6 +374,7 @@ struct Filter {
             auto &b = l.look->behind;
             back = back.with(b, k);
         }
+        passed = !pass ? 0 : passed ? passed : now;
         if (!sample && !there && !tone && !pass && !hold && !back)
             return plain();
         auto image = render(full, w, h, [&] { plain(); });
@@ -387,7 +389,7 @@ struct Filter {
             image = gs_texrender_get_texture(history[0]);
         auto raw = image;
         if (tone || pass) {
-            image = render(colored, w, h, [&] { scene.toned(raw, tone, pass, float(now % 1000000000000ull) * 1e-9f); });
+            image = render(colored, w, h, [&] { scene.toned(raw, tone, pass, double(now - passed) * 1e-9); });
             if (!image) {
                 fail(now);
                 return instead();
@@ -617,8 +619,6 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
         if (!only.empty() && only != name)
             continue;
         auto json = Json::parse(text);
-        if (only.empty() && json["retired"].number)
-            continue;
         auto item = obs_data_create();
         obs_data_set_string(item, "id", name.c_str());
         obs_data_set_string(item, "group", json["group"].text.c_str());

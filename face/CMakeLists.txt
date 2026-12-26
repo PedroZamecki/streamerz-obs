@@ -8,17 +8,18 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 
 set(made "${CMAKE_CURRENT_BINARY_DIR}/made")
-file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json")
+file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json"
+  "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.png" "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.glb")
 add_custom_command(OUTPUT "${made}/weights.h" "${made}/mesh.h"
   COMMAND "${Python3_EXECUTABLE}" -P "${PROJECT_SOURCE_DIR}/scripts/face_model.py" "${STREAMERZ_FACE_MODELS}" "${made}"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
 add_custom_command(OUTPUT "${made}/people.h"
   COMMAND "${Python3_EXECUTABLE}" -P "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${STREAMERZ_FACE_MODELS}/selfie_segmenter_landscape.tflite" "${made}/people.h"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
-add_custom_command(OUTPUT "${made}/looks.h" "${made}/effect.h" "${made}/compute-text.h"
+add_custom_command(OUTPUT "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h"
   COMMAND "${Python3_EXECUTABLE}" -P "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" "${made}"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect compute.glsl ${looks} VERBATIM)
-add_custom_target(face-made DEPENDS "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/effect.h" "${made}/compute-text.h")
+add_custom_target(face-made DEPENDS "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h")
 
 add_library(face-inference STATIC inference.cpp texture.cpp)
 target_include_directories(face-inference SYSTEM PRIVATE "${STREAMERZ_FACE_MODELS}/../ncnn/src")

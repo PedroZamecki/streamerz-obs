@@ -32,6 +32,18 @@ if __name__ == '__main__':
         for look in looks():
             header.write(f'{{"{look["id"]}", {text(json.dumps(look, separators=(",", ":")))}}},\n')
         header.write('};\n}\n')
+    with (folder/'art.h').open('w', encoding='utf-8', newline='\n') as header:
+        header.write('#pragma once\nnamespace face {\n')
+        names = [look[kind] for look in looks() for kind in ('image', 'model') if look.get(kind)]
+        for i, name in enumerate(names):
+            if Path(name).name != name:
+                raise SystemExit(f'{name}: put the file beside the look')
+            data = (FACE/'looks'/name).read_bytes()
+            rows = (','.join(map(str, data[at:at+64])) for at in range(0, len(data), 64))
+            header.write(f'inline constexpr unsigned char art_{i}[] = {{\n'+',\n'.join(rows)+'};\n')
+        header.write('struct Packed { const char *name; const unsigned char *data; unsigned size; };\n')
+        header.write('inline constexpr Packed packed[] = {\n')
+        header.write(''.join(f'{{"{name}", art_{i}, sizeof art_{i}}},\n' for i, name in enumerate(names))+'};\n}\n')
     with (folder/'effect.h').open('w', encoding='utf-8', newline='\n') as header:
         drawing = (FACE/'draw.effect').read_text(encoding='utf-8')
         header.write('#pragma once\nnamespace face {\nconstexpr char drawing[] =\n'+text(drawing)+';\n}\n')

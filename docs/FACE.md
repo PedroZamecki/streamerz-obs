@@ -161,7 +161,7 @@ cd "C:\Program Files\obs-studio\bin\64bit"                            # Windows:
 & "C:\path\to\face-test.exe" bench
 ```
 
-It measures the camera alone, then four sets of looks. `bench 1920 1080 60 8 crown,glam` picks the size, the rate, the
+It measures the camera alone, then four sets of looks. `bench 1920 1080 60 8 crown,natural` picks the size, the rate, the
 seconds for each and the looks. *graphics* is the card's time for the camera and its filter in one picture, *late* what
 OBS could not draw in time, *behind* how long after the head the drawing arrives.
 
@@ -221,7 +221,7 @@ On the Iris Xe at 1080p60, four seconds of sunglasses before and after the portr
 The portrait renderer does not run in a live filter.
 
 The same benchmark with three seconds per example and the camera alone subtracted gave these results.
-Use `scripts/on-card.sh build/face-test bench 1920 1080 60 3 @examples/lynx/look.json` and add more folder
+Use `scripts/on-card.sh build/face-test bench 1920 1080 60 3 @face/looks/lynx.json` and add more folder
 paths with the same prefix. Each sample had 0 late frames out of 180. These are short local measurements.
 
 | Design | CPU, all threads | Graphics per frame |

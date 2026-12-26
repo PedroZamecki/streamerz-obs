@@ -11,5 +11,12 @@ blendshapes.
 ncnn is copyright Tencent and its contributors. Its BSD 3-Clause license and
 the additional notices for code it incorporates follow in the release notices.
 
+The Brass glasses are adapted from "Sunglasses Khronos" by Eric Chadwick of
+Darmstadt Graphics Group GmbH, 2024, in the Khronos glTF Sample Assets:
+https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SunglassesKhronos
+They are licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+The logo was removed, and the materials, position and scale changed. No
+endorsement is implied.
+
 Embedded model images use stb_image by Sean Barrett and contributors, under
 the public domain dedication in ncnn's src/stb_image.h.

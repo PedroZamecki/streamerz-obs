@@ -68,6 +68,9 @@ class Face(unittest.TestCase):
             subprocess.run([sys.executable, '-P', ROOT/'scripts/face_looks.py', folder], check=True)
             made = (Path(folder)/'looks.h').read_text(encoding='utf-8')
             self.assertEqual(set(re.findall(r'^\{"(\w+)"', made, re.M)), names)
+            art = (Path(folder)/'art.h').read_text(encoding='utf-8')
+            for name in ('lynx.png', 'brass.glb'):
+                self.assertIn(f'{{"{name}", ', art)
             # MSVC refuses longer texts.
             for text in re.findall(r'R"look\((.*?)\)look"', made+(Path(folder)/'effect.h').read_text(encoding='utf-8'), re.S):
                 self.assertLess(len(text), 16000)

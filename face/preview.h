@@ -81,7 +81,7 @@ struct Preview {
         if (ok) {
             // What pops up or flies has had a second and a half to do so.
             scene.settle(layers, shown, float(n), float(n));
-            auto image = (tone || pass) ? render(plain, n, n, [&] { scene.toned(picture, tone, pass, 1.5f); }) : picture;
+            auto image = (tone || pass) ? render(plain, n, n, [&] { scene.toned(picture, tone, pass, 1.5); }) : picture;
             if (image && back)
                 image = behind.draw(scene, picture, image, n, n, back, 1, 60);
             if (back.clear > 0) {

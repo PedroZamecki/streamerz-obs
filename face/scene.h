@@ -734,7 +734,7 @@ class Scene
     }
 
     // The tone of the whole picture, drawn where the caller set out to.
-    void toned(gs_texture_t *image, const Tone &t, const PixelPass &pass, float seconds)
+    void toned(gs_texture_t *image, const Tone &t, const PixelPass &pass, double seconds)
     {
         set("image", image);
         set("tone", t.gray, t.warm, t.contrast, t.bright);
@@ -744,9 +744,10 @@ class Scene
             row("redRow", pass.red);
             row("greenRow", pass.green);
             row("blueRow", pass.blue);
-            row("waveRow", pass.wave);
+            // Where the wave is by now, worked out here: a float in the shader gets coarse on a long stream.
+            auto &v = pass.wave;
+            set("waveRow", v[0], v[1], 0, float(std::fmod(v[2] * seconds + v[3], 6.283185307179586)));
             row("gainRow", pass.gain);
-            set("time", seconds);
             set("strength", pass.strength);
         }
         whole(pass ? "Custom" : "Tone", gs_texture_get_width(image), gs_texture_get_height(image));
