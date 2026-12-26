@@ -70,7 +70,7 @@ jobs:
           cmake -P ../../scripts/face-dependencies.cmake
           python3 ../../scripts/build-face-runtime.py ncnn runtime --jobs 4
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_FACE=ON -DSTREAMERZ_OBS_TEST=ON "-DSTREAMERZ_FACE_MODELS=$PWD/build/face/model" "-Dncnn_DIR=$PWD/build/face/runtime/dist/lib/cmake/ncnn"
-      - run: cmake --build build --parallel --target streamerz-face tracking-test inference-test face-test
+      - run: cmake --build build --parallel --target streamerz-face tracking-test inference-test model-test face-test
       - run: xvfb-run -a ctest --test-dir build -R "tracking|inference|face" -j 4 --output-on-failure --timeout 300
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
