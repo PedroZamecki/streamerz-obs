@@ -27,28 +27,33 @@ struct Mirror {
     }
     Header &header() { return *reinterpret_cast<Header *>(memory.data); }
 
+    // Copies the drawn picture to where the window reads it.
+    bool give()
+    {
+        uint8_t *from;
+        uint32_t line;
+        if (!gs_stagesurface_map(stage, &from, &line))
+            return false;
+        auto seq = header().seq.load() + 1;
+        auto to = memory.data + 64 + (seq % 2) * width * height * 4;
+        for (unsigned y = 0; y < height; ++y)
+            memcpy(to + y * width * 4, from + y * line, width * 4);
+        gs_stagesurface_unmap(stage);
+        header().revision[seq % 2] = staged;
+        header().seq.store(seq, std::memory_order_release);
+        pending = false;
+        return true;
+    }
     // Graphics thread only. No readback until the GPU has finished, and no new draw without a reader.
     bool next(obs_source_t *source)
     {
         auto now = os_gettime_ns();
         if (!source || obs_source_removed(source) || header().close || now - alive > 2000000000)
             return false;
-        if (pending) {
-            if (!fence.ready())
-                return true;
-            uint8_t *from;
-            uint32_t line;
-            if (!gs_stagesurface_map(stage, &from, &line))
-                return false;
-            auto seq = header().seq.load() + 1;
-            auto to = memory.data + 64 + (seq % 2) * width * height * 4;
-            for (unsigned y = 0; y < height; ++y)
-                memcpy(to + y * width * 4, from + y * line, width * 4);
-            gs_stagesurface_unmap(stage);
-            header().revision[seq % 2] = staged;
-            header().seq.store(seq, std::memory_order_release);
-            pending = false;
-        }
+        if (pending && fence.ready() && !give())
+            return false;
+        if (pending)
+            return true;
         auto want = header().want.load(std::memory_order_acquire);
         if (want == asked)
             return true;
@@ -67,13 +72,23 @@ struct Mirror {
         if (!picture || !stage)
             return false;
         filter.sync(now);
+        // Each picture of OBS is one of its own here, and has its own answer: what is tried on is as exact as what goes
+        // on. This view may be a moment late, a look on it never is.
+        filter.picture = obs_get_video_frame_time() + 1;
+        filter.quality = Quality::Glued;
         auto frame = render(picture, width, height, [&] { filter.draw(source, width, height); });
         if (!frame)
             return false;
         gs_stage_texture(stage, frame);
         staged = revision;
         pending = fence.insert();
-        return pending;
+        if (!pending)
+            return false;
+        // It is drawn in a moment. Given now, the window has it a whole picture sooner.
+        const auto until = obs_get_video_frame_time() + obs_get_frame_interval_ns() * 3 / 4;
+        if (now = os_gettime_ns(); now < until)
+            fence.wait(until - now);
+        return !fence.ready() || give();
     }
     void stop(obs_source_t *source)
     {
@@ -141,6 +156,10 @@ static const char *try_on(obs_source_t *source, obs_data_t *in, Request &call)
     auto &f = mirror->filter;
     f.layers = std::move(call.layers);
     f.faces = unsigned(std::max(1, call.faces));
+    if (call.smoothing >= 0)
+        f.smoothing = unsigned(call.smoothing);
+    if (call.sway >= 0)
+        f.sway = call.sway;
     obs_data_set_int(call.out, "revision", ++mirror->revision);
     obs_data_set_string(call.out, "name", mirror->memory.name.c_str());
     return "ready";
