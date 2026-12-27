@@ -386,8 +386,9 @@ struct Rate {
     {
         took = took > 0 ? took + (wall - took) * .15f : wall;
         auto fits = [&](unsigned hz, float slack) {
-            // Keep the old ceiling on small machines. Spend at most 6% of all cores on higher rates.
-            if (hz > 20 && threads <= 4)
+            // Spend at most 6% of all cores on higher rates. That is every picture of a webcam on a small machine too,
+            // where a look costs little. It never goes for 60 there.
+            if (hz > 30 && threads <= 4)
                 return false;
             auto budget = (hz > 20 ? 60.f : 50.f) * float(std::clamp(threads, 2u, 12u));
             return cpu * float(hz) < budget * slack && took * float(hz) < 700 * slack;

@@ -110,7 +110,10 @@ int main()
                 r.target(Quality::Fastest, true, true) == 60 && r.target(Quality::Lightest, true) == 10, "rates on the card, and of a still head");
     for (int i = 0; i < 400; ++i)
         r.sample(1, 2, 4);
-    require(r.hz() == 20 && r.target(Quality::Fastest) == 60, "keep the old budget on four threads");
+    require(r.hz() == 30 && r.target(Quality::Fastest) == 60, "every picture of a camera of 30 on four threads, and no more");
+    for (int i = 0; i < 400; ++i)
+        r.sample(9, 11, 4);
+    require(r.hz() == 20, "a look that costs four threads more is taken less often");
     Rate busy;
     for (int i = 0; i < 100; ++i)
         busy.sample(5, 120, 12);

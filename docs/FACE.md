@@ -18,7 +18,7 @@ of your own in [LOOKS.md](LOOKS.md).
    processor.
 
    Automatic looks 30 times a second on the card, and 15 while the head is still. On the processor it goes up to 60
-   when they fit, or 20 on four threads or less. Lightest caps this at 10. Fastest and Glued take each available
+   when they fit, or 30 on four threads or less. Lightest caps this at 10. Fastest and Glued take each available
    picture up to 60. There is never more than one look under way.
 4. A head belongs to the picture it was found in, never to the clock: OBS shows a picture of a webcam several times,
    unevenly, and when it is already old. Usually the answer comes while OBS still draws that same picture, and nothing
