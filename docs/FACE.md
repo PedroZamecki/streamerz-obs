@@ -341,6 +341,10 @@ On Linux with an i7-1355U and Iris Xe, about 50 beeps in each recording:
 | the processor | 30 | 30 | 0 | 0.00 ms | 0.00 ms |
 | the processor, OBS drawn by it too | 60 | 30 | 50 ms | 50.00 ms | 0.00 ms |
 
+And on Windows 11 with a Ryzen 5 5500U, Radeon graphics and OBS 32.1.2, tracking on the card and on the processor, OBS at
+30 and at 60: nothing held back, 0.00 ms in every part of all four recordings. With six processes burning the processor
+beside it, single pictures came one step (17 ms) late and the voice still didn't leave the lips.
+
 That is with no look, in Automatic, in Always exact, and after taking it off; nothing clicked. While a delay begins or
 ends, for one or two seconds, a single picture may be one step (17 or 33 ms) late. When a computer has nothing left at all
 OBS drops pictures by itself, and then its own sound leaves the picture for good, with no filter on: 116 ms in one run.
