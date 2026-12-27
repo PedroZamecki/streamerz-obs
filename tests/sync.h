@@ -81,6 +81,28 @@ static void check_samples()
     }
 }
 
+// What came in while nothing waited is there when something does: the first pulse ends a quiet time.
+static void check_past()
+{
+    constexpr unsigned block = 1024;
+    face::Line line;
+    line.make();
+    obs_audio_data packet{};
+    packet.frames = block;
+    float mono[block];
+    packet.data[0] = reinterpret_cast<uint8_t *>(mono);
+    for (unsigned i = 0; i < 60; ++i) {
+        std::fill_n(mono, block, 0.f);
+        mono[block - 1] = i == 40;
+        line.want = i > 40 ? frame_ns : 0;
+        line.pass(&packet);
+        for (unsigned j = 0; j < block; ++j) {
+            const unsigned at = i * block + j, pulse = 41 * block - 1;
+            check(mono[j] == (at == pulse || at == pulse + hz / 30 ? 1.f : 0.f), "the sound before a delay");
+        }
+    }
+}
+
 // Both from one clock, as a camera and a microphone are.
 static void play(obs_source_t *mic)
 {
@@ -151,6 +173,7 @@ static int test(bool dynamic)
     obs_audio_info2 sound{hz, SPEAKERS_STEREO, dynamic ? 960u : 100u, !dynamic};
     check(obs_reset_audio2(&sound), "sound");
     check_samples();
+    check_past();
     open(nullptr, true);
     obs_source_info info{};
     info.id = "test_microphone";
@@ -186,6 +209,13 @@ static int test(bool dynamic)
     ask(R"({"op":"off"})");
     same(measure("the look taken off", 4), "in step after a look");
     check(!obs_source_filter_count(mic) && !obs_source_get_sync_offset(mic), "nothing stays on the microphone");
+    // Taken off at any moment of OBS's drawing, also while it waits for the tracker.
+    slow = 12;
+    for (unsigned i = 0; i < 100; ++i) {
+        ask(R"({"op":"set","quality":"glued","layers":[{"look":"crown"}]})");
+        os_sleep_ms(50 + i * 7 % 33);
+        ask(R"({"op":"off"})");
+    }
     going = false;
     player.join();
     obs_remove_raw_audio_callback(0, heard, nullptr);

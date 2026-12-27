@@ -467,8 +467,12 @@ struct Filter {
         if (!camera && copying && parent == copying)
             return obs_source_skip_video_filter(self);
         auto plain = [&] {
-            if (!camera)
-                return obs_source_skip_video_filter(self);
+            if (!camera) {
+                // Somebody may have taken it off in OBS while this waited for the tracker.
+                if (obs_filter_get_parent(self) && obs_filter_get_target(self))
+                    obs_source_skip_video_filter(self);
+                return;
+            }
             copying = camera;
             gs_projection_push();
             gs_ortho(0, float(obs_source_get_width(camera)), 0, float(obs_source_get_height(camera)), -100, 100);
@@ -922,6 +926,14 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
 
 #include "try_on.h"
 
+// Between two pictures: libobs forgets the filter's camera at once, also under the hands of a filter that is drawing.
+static void take_off(obs_source_t *camera, obs_source_t *filter)
+{
+    obs_enter_graphics();
+    obs_source_filter_remove(camera, filter);
+    obs_leave_graphics();
+}
+
 static void request(obs_data_t *in, obs_data_t *out, void *)
 {
     Request call;
@@ -1018,7 +1030,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
             refuse("conflict", "another filter has this name");
         } else if (off) {
             if (filter)
-                obs_source_filter_remove(parent, filter);
+                take_off(parent, filter);
             refuse("ready", "");
         } else {
             if (!filter && (write || watch)) {
@@ -1037,7 +1049,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
                 calldata_free(&params);
                 if (call.gone) {
                     refuse("failed", "");
-                    obs_source_filter_remove(parent, filter);
+                    take_off(parent, filter);
                 }
             }
         }
