@@ -231,6 +231,8 @@ static void test_effects(const char *folder)
     auto status = ask(R"({"op":"status"})");
     check(!says(status, "bonk") && says(status, "shades"), "the timer belongs to OBS");
     check(says(ask(R"({"op":"play","effect":"pie"})"), "pie"), "play again");
+    check(says(ask(R"({"op":"play","effect":"bonk","speed":401})"), "invalid"), "bad replacement");
+    check(says(ask(R"({"op":"status"})"), "pie"), "failed play preserves the previous effect");
     status = ask(R"({"op":"stop"})");
     check(!says(status, "pie") && says(status, "shades"), "stop leaves looks alone");
     ask(R"({"op":"off"})");
@@ -427,7 +429,9 @@ static void test_life()
         auto saved = obs_save_source(camera);
         std::string text = obs_data_get_json(saved);
         obs_data_release(saved);
-        check(!says(text, "cat") && !says(text, "layers"), "the scene collection learns nothing");
+        check(says(text, "cat") && says(text, "layers"), "OBS keeps the look");
+        for (auto word : {"points", "scores", "pixels", "rgba", "yaw", "workerUs", "events"})
+            check(!says(text, word), "no tracking data or subscriptions in the collection");
     }
 
     check(says(ask(R"({"op":"set","quality":"unknown","layers":[]})"), "invalid"), "refuse an unknown quality");
