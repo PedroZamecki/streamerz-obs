@@ -7,6 +7,7 @@
 //   people        the model that tells people from what is behind them
 //   long [N]      N pictures, and the memory after them
 //   bench ...     what it costs here (docs/FACE.md)
+//   clip ...      the drawn head or a recorded clip as a webcam gives it, against every picture shown (tests/clip.h)
 //   film OUT 1/3  raw 720p pictures of every look on a moving head
 #include "stage.h"
 #include "timing.h"
@@ -595,6 +596,7 @@ static void test_long(unsigned pictures)
 #include "author.h"
 #include "latency.h"
 #include "camera.h"
+#include "clip.h"
 #include "sync.h"
 
 // One small picture of each look, for a gallery.
@@ -853,6 +855,8 @@ int main(int argc, char **argv)
         return in_step::test();
     if (part == "latency" && argc >= 3)
         return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic", argc > 4 ? unsigned(atoi(argv[4])) : 0);
+    if (part == "clip")
+        return clip::test(argc - 2, argv + 2);
     if (part == "bench")
         return bench(argc - 2, argv + 2);
     Isolated obs(30);
