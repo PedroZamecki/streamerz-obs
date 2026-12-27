@@ -86,6 +86,11 @@ if(STREAMERZ_OBS_TEST)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
     target_link_libraries(face-test PRIVATE X11::X11 PkgConfig::WAYLAND)
+    # A pretend webcam for the camera source of a whole OBS.
+    add_library(webcam MODULE "${PROJECT_SOURCE_DIR}/tests/webcam.cpp")
+    face_target(webcam)
+    target_link_libraries(webcam PRIVATE face-inference Threads::Threads)
+    set_target_properties(webcam PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
   endif()
   # A camera with the drawn head for a whole OBS (docs/FACE.md). Never part of a release.
   add_library(drawn-camera MODULE "${PROJECT_SOURCE_DIR}/tests/drawn-camera.cpp")
