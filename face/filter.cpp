@@ -389,6 +389,73 @@ struct Filter {
         return seen;
     }
 
+    // What the looks do to the whole picture and to the room, each as far as it has faded in.
+    struct Whole {
+        Tone tone;
+        PixelPass pass;
+        Backdrop back;
+    };
+    Whole whole(uint64_t now, float dt)
+    {
+        Whole all;
+        for (auto &l : layers) {
+            auto &look = *l.look;
+            if (!look.tone && !look.behind && !look.shader)
+                continue;
+            auto &fade = tones[l.key];
+            // Starts once the model is there, so that nobody is gone for a moment. It never waits long.
+            const bool ready = !look.behind || fade.value > 0 || behind.settled(now);
+            fade.step(ready && !l.left && (look.when < 0 || (active >> look.when & 1)), dt, .25f);
+            const float k = fade.soft() * l.options.opacity;
+            if (look.shader && k > 0) {
+                all.pass = look.shader;
+                all.pass.strength = k;
+            }
+            auto &to = all.tone;
+            auto &t = look.tone;
+            to = {to.gray + t.gray * k, to.warm + t.warm * k, to.contrast + t.contrast * k, to.bright + t.bright * k, to.edge + t.edge * k};
+            all.back = all.back.with(look.behind, k);
+        }
+        return all;
+    }
+
+    // The tracker on its own thread, with the graphics card when it can.
+    bool hire()
+    {
+        try {
+            auto card = on_card && factory == cpu_tracker ? Card::shared() : nullptr;
+            if (card && card->failed())
+                card = nullptr;
+            capture.card = card;
+            worker = std::make_unique<Worker>(factory, [card] {
+                if (card)
+                    card->make();
+            });
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    // How many pictures back the one to show is. Until the due one has its answer, the last one that has one stays on.
+    unsigned due(unsigned depth, uint64_t at, bool advance, unsigned cap, bool each)
+    {
+        const auto time = [&](unsigned i) { return i ? stamp[i - 1] : at; };
+        unsigned slot = depth;
+        while (slot && (!time(slot) || (!picture && at - time(slot) > 250000000)))
+            --slot;
+        if (!each || !result().time)
+            return slot;
+        const bool there = about(time(slot)), glued = quality == Quality::Glued;
+        if (depth && advance && slot == depth && answered > 15)
+            pace.held(there, cap);
+        if (!there && (glued || !pace.late) && repeats < (glued ? 8 : cap ? 3 : 1))
+            for (unsigned i = slot + 1; i <= depth + 1 && time(i) && time(i) >= shown_time; ++i)
+                if (about(time(i)))
+                    return i;
+        return slot;
+    }
+
     void draw(obs_source_t *camera = nullptr, unsigned width = 0, unsigned height = 0)
     {
         auto now = clock_ns();
@@ -450,26 +517,13 @@ struct Filter {
         // A new device: the models are made again on it.
         if (std::exchange(again, false))
             stop();
-#endif
-#ifdef _WIN32
         if (follow || hides)
             watch_device();
 #endif
         if (follow) {
-            if (!worker) {
-                try {
-                    auto card = on_card && factory == cpu_tracker ? Card::shared() : nullptr;
-                    if (card && card->failed())
-                        card = nullptr;
-                    capture.card = card;
-                    worker = std::make_unique<Worker>(factory, [card] {
-                        if (card)
-                            card->make();
-                    });
-                } catch (...) {
-                    fail(now);
-                    return instead();
-                }
+            if (!worker && !hire()) {
+                fail(now);
+                return instead();
             }
             bool idle = read();
             const bool staged = capture.staged != 0;
@@ -505,10 +559,8 @@ struct Filter {
         const bool advance = picture ? tickAt != tick : now != displayed && (!displayed || dt > 0);
         if (keeps && advance) {
             // The one that is no longer needed is drawn over.
-            for (unsigned i = depth; i; --i) {
-                std::swap(history[i], history[i - 1]);
-                stamp[i] = stamp[i - 1];
-            }
+            std::rotate(history, history + depth, history + depth + 1);
+            std::copy_backward(stamp, stamp + depth, stamp + depth + 1);
             std::swap(full, history[0]);
             stamp[0] = displayed;
             displayed = at;
@@ -544,25 +596,10 @@ struct Filter {
                     pace.waited(result().time == at, cap);
             }
         }
-        // The picture that is due. While its answer isn't there yet, the last one that has one stays on.
-        unsigned slot = depth;
-        const auto time = [&](unsigned i) { return i ? stamp[i - 1] : at; };
-        while (slot && (!time(slot) || (!picture && at - time(slot) > 250000000)))
-            --slot;
-        if (follow && each() && result().time) {
-            const bool there = about(time(slot));
-            if (depth && advance && slot == depth && answered > 15)
-                pace.held(there, cap);
-            if (!there && (quality == Quality::Glued || !pace.late) && repeats < (quality == Quality::Glued ? 8 : cap ? 3 : 1))
-                for (unsigned i = slot + 1; i <= depth + 1 && time(i) && time(i) >= shown_time; ++i)
-                    if (about(time(i))) {
-                        slot = i;
-                        break;
-                    }
-        }
+        const unsigned slot = due(depth, at, advance, cap, follow && each());
+        const uint64_t showAt = slot ? stamp[slot - 1] : at;
         if (advance)
-            repeats = time(slot) == shown_time && at != shown_time ? repeats + 1 : 0;
-        const uint64_t showAt = time(slot);
+            repeats = showAt == shown_time && at != shown_time ? repeats + 1 : 0;
         const bool hold = slot != 0;
         auto seen = move(showAt, dt);
         if (follow && shown_time != showAt && (seen >> found_event & 1)) {
@@ -580,29 +617,11 @@ struct Filter {
             edges(seen);
         if (hides)
             behind.warm(now);
-        Tone tone;
-        PixelPass pass;
-        Backdrop back;
-        bool there = false;
-        for (auto &f : shown)
-            there |= f.here.value > 0;
-        for (auto &l : layers) {
-            if (!l.look->tone && !l.look->behind && !l.look->shader)
-                continue;
-            auto &fade = tones[l.key];
-            // Starts once the model is there, so that nobody is gone for a moment. It never waits long.
-            const bool ready = !l.look->behind || fade.value > 0 || behind.settled(now);
-            fade.step(ready && !l.left && (l.look->when < 0 || (active >> l.look->when & 1)), dt, .25f);
-            float k = fade.soft() * l.options.opacity;
-            if (l.look->shader && k > 0) {
-                pass = l.look->shader;
-                pass.strength = k;
-            }
-            auto &t = l.look->tone;
-            tone = {tone.gray + t.gray * k, tone.warm + t.warm * k, tone.contrast + t.contrast * k, tone.bright + t.bright * k, tone.edge + t.edge * k};
-            auto &b = l.look->behind;
-            back = back.with(b, k);
-        }
+        const auto effects = whole(now, dt);
+        auto &tone = effects.tone;
+        auto &pass = effects.pass;
+        auto &back = effects.back;
+        const bool there = std::any_of(shown.begin(), shown.end(), [](auto &f) { return f.here.value > 0; });
         passed = !pass ? 0 : passed ? passed : now;
         if (!sample && !there && !tone && !pass && !depth && !back) {
             displayed = 0;
