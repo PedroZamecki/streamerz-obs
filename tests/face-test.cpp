@@ -262,7 +262,6 @@ static void test_effects(const char *folder)
     if (folder)
         write(std::string(folder) + "/effects.ppm", strip, side * frames, side * row);
     obs_source_dec_showing(camera);
-    close();
 }
 
 
@@ -291,8 +290,22 @@ static void test_life()
         obs_wait_for_destroy_queue();
         auto child = obs_source_get_filter_by_name(loaded, face::title);
         check(child, "filter kept in collection");
-        auto &restored = static_cast<face::Filter *>(obs_obj_get_data(child))->wanted;
-        check(restored.faces == 2 && restored.layers.size() == 1 && restored.layers.front().key == "cat", "only lasting looks return");
+        auto &copy = *static_cast<face::Filter *>(obs_obj_get_data(child));
+        for (unsigned i = 0; i < 500; ++i) {
+            {
+                std::lock_guard guard(copy.lock);
+                if (!copy.pending)
+                    break;
+            }
+            os_sleep_ms(2);
+        }
+        {
+            std::lock_guard guard(copy.lock);
+            auto &restored = copy.wanted;
+            if (restored.layers.empty())
+                printf("restore: pending %d restoring %d leaving %d error %s\n", copy.pending, copy.restoring, copy.leaving, copy.error.c_str());
+            check(restored.faces == 2 && restored.layers.size() == 1 && restored.layers.front().key == "cat", "only lasting looks return");
+        }
         obs_source_release(child);
         obs_source_release(loaded);
     }
@@ -946,7 +959,7 @@ int main(int argc, char **argv)
         test_looks(argc > 2 ? argv[2] : nullptr);
     else if (part == "life")
         test_life();
-    else if (!strcmp(argv[1], "effects"))
+    else if (part == "effects")
         test_effects(argc > 2 ? argv[2] : nullptr);
     else if (part == "card")
         test_card();
