@@ -32,6 +32,7 @@ static void save_filter(void *data, obs_data_t *settings)
 // and render callbacks. Keep a single pending job per filter.
 struct Change {
     obs_source_t *source;
+    Filter *filter;
     obs_data_t *settings;
     std::string command;
     ~Change()
@@ -44,7 +45,7 @@ struct Change {
 static void apply_change(void *data)
 {
     std::unique_ptr<Change> job(static_cast<Change *>(data));
-    auto &f = *static_cast<Filter *>(obs_obj_get_data(job->source));
+    auto &f = *job->filter;
     auto in = job->settings;
     auto &cmd = job->command;
     auto out = obs_data_create();
@@ -75,7 +76,17 @@ static void apply_change(void *data)
         call.restore = true;
     } else if (cmd == "remove") {
         call.key = obs_data_get_string(in, "removeKey");
-    } else if (cmd != "clear") {
+    } else if (cmd.rfind("play.", 0) == 0 || cmd == "play") {
+        auto layer = obs_data_create();
+        if (cmd == "play")
+            obs_data_set_string(layer, "design", obs_data_get_string(in, "effectFile"));
+        else
+            obs_data_set_string(layer, "effect", cmd.c_str() + 5);
+        call.op = "add";
+        if (read_layer(layer, call.layers.emplace_back(), why) && !call.layers.front().started)
+            why = "Choose a JSON file with effect.duration";
+        obs_data_release(layer);
+    } else if (cmd != "clear" && cmd != "stop") {
         auto layer = obs_data_create();
         auto &all = gallery();
         std::string name = obs_data_get_string(in, "pick");
@@ -125,7 +136,7 @@ static void change(Filter &f, const char *command, obs_data_t *saved = nullptr)
     auto current = obs_source_get_settings(f.self);
     obs_data_apply(settings, saved ? saved : current);
     obs_data_release(current);
-    auto job = new Change{obs_source_get_ref(f.self), settings, command};
+    auto job = new Change{obs_source_get_ref(f.self), &f, settings, command};
     obs_queue_task(OBS_TASK_DESTROY, apply_change, job, false);
 }
 
@@ -147,6 +158,10 @@ static void shortcuts(Filter &f)
     bind("toggle", "Streamerz: toggle face filters");
     bind("next", "Streamerz: next look");
     bind("previous", "Streamerz: previous look");
+    for (auto &entry : effects)
+        bind((std::string("play.") + entry.id).c_str(), (std::string("Streamerz: play ") + entry.id).c_str());
+    bind("play", "Streamerz: play custom effect");
+    bind("stop", "Streamerz: stop effect");
 }
 
 static obs_properties_t *properties(void *data)
@@ -180,6 +195,11 @@ static obs_properties_t *properties(void *data)
     }
     button("remove", "Remove selected layer");
     button("clear", "Clear all layers");
+    for (auto &entry : effects)
+        button((std::string("play.") + entry.id).c_str(), (std::string("Play ") + entry.id).c_str());
+    obs_properties_add_path(props, "effectFile", "Custom effect", OBS_PATH_FILE, "Effect (*.json)", nullptr);
+    button("play", "Play custom effect");
+    button("stop", "Stop effect");
     return props;
 }
 } // namespace face

@@ -8,7 +8,7 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 
 set(made "${CMAKE_CURRENT_BINARY_DIR}/made")
-file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json"
+file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json" "${CMAKE_CURRENT_SOURCE_DIR}/effects/*.json"
   "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.png" "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.glb")
 add_custom_command(OUTPUT "${made}/weights.h" "${made}/mesh.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/face_model.py" "${STREAMERZ_FACE_MODELS}" "${made}"
@@ -101,7 +101,7 @@ if(STREAMERZ_OBS_TEST)
   foreach(part still moving cost)
     add_test(NAME inference-${part} COMMAND inference-test ${part})
   endforeach()
-  foreach(part life card people long "looks 1/3" "looks 2/3" "looks 3/3")
+  foreach(part life effects card people long "looks 1/3" "looks 2/3" "looks 3/3")
     string(REPLACE " " ";" words "${part}")
     add_test(NAME "face ${part}" COMMAND face-test ${words} WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   endforeach()

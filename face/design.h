@@ -138,6 +138,15 @@ inline Look design(Json j, const std::string &path, const Json &input, int dye)
     j["keys"].checked([&] { animate_look(look, j["keys"]); });
     if (j["model"] && j["keys"])
         Glb::shadow(look);
+    if (auto &effect = j["effect"]; effect) {
+        if (effect.kind != Json::Map || effect["duration"].kind != Json::Number)
+            throw std::runtime_error("give effect.duration in seconds");
+        look.duration = effect["duration"].num(0, .25f, 30);
+        if (look.animation.duration > look.duration)
+            throw std::runtime_error("the effect ends before its last key");
+        look.impact = effect["impact"].num(0, 0, look.duration);
+        look.stars = effect["stars"].num(0, 0, 1) != 0;
+    }
     return look;
 }
 

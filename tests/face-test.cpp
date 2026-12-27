@@ -211,6 +211,61 @@ static void settle()
     }
 }
 
+static void test_effects(const char *folder)
+{
+    scripted();
+    open();
+    obs_source_inc_showing(camera);
+    fixture::Head head;
+    head.cy = .61f;
+    head.scale = 15;
+    auto raw = pose(head);
+    check(says(ask(R"({"op":"play","effect":"none"})"), "invalid") && !filter(), "unknown effect changes nothing");
+    check(says(ask(R"({"op":"play","effect":"bonk","speed":0})"), "invalid") && !filter(), "bad speed");
+    check(says(ask(R"({"op":"play","art":"{}"})"), "invalid") && !filter(), "invalid art");
+    check(says(ask(R"({"op":"play","look":"cat"})"), "invalid") && !filter(), "no endless effect");
+    check(says(ask(R"({"op":"check","requireEffect":true,"layers":[{"look":"cat"}]})"), "invalid"), "no endless draft");
+    check(says(put("shades"), "ready"), "persistent look");
+    check(says(ask(R"({"op":"play","effect":"bonk","speed":200})"), "ready"), "speed");
+    now += 1300000000;
+    auto status = ask(R"({"op":"status"})");
+    check(!says(status, "bonk") && says(status, "shades"), "the timer belongs to OBS");
+    check(says(ask(R"({"op":"play","effect":"pie"})"), "pie"), "play again");
+    status = ask(R"({"op":"stop"})");
+    check(!says(status, "pie") && says(status, "shades"), "stop leaves looks alone");
+    ask(R"({"op":"off"})");
+    constexpr unsigned side = 240, frames = 6;
+    std::vector<uint32_t> strip(side * frames * side * std::size(face::effects));
+    unsigned row = 0;
+    for (auto &entry : face::effects) {
+        auto answer = ask(std::string(R"({"op":"play","effect":")") + entry.id + R"("})");
+        if (!says(answer, "ready"))
+            printf("%s: %s\n", entry.id, answer.c_str());
+        check(says(answer, "ready"), entry.id);
+        unsigned previous = 0, col = 0;
+        for (unsigned frameNumber : {10, 16, 20, 25, 37, 53}) {
+            run(frameNumber - previous);
+            previous = frameNumber;
+            auto pixels = frame();
+            if (frameNumber == 25)
+                check(pixels != raw, "visible on impact");
+            for (unsigned y = 0; y < side; ++y)
+                for (unsigned x = 0; x < side; ++x)
+                    strip[(row * side + y) * frames * side + col * side + x] = pixels[(y * 3) * w + (w - side * 3) / 2 + x * 3];
+            ++col;
+        }
+        ++row;
+        now += 1000000000;
+        frame();
+        check(filter()->layers.empty() && !says(ask(R"({"op":"status"})"), entry.id), "effect leaves once");
+    }
+    if (folder)
+        write(std::string(folder) + "/effects.ppm", strip, side * frames, side * row);
+    obs_source_dec_showing(camera);
+    close();
+}
+
+
 static void test_life()
 {
     scripted();
@@ -891,6 +946,8 @@ int main(int argc, char **argv)
         test_looks(argc > 2 ? argv[2] : nullptr);
     else if (part == "life")
         test_life();
+    else if (!strcmp(argv[1], "effects"))
+        test_effects(argc > 2 ? argv[2] : nullptr);
     else if (part == "card")
         test_card();
     else if (part == "people")

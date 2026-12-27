@@ -35,6 +35,12 @@ if __name__ == '__main__':
         header.write('#pragma once\nnamespace face {\nstruct Drawn { const char *id, *text; };\nconstexpr Drawn looks[] = {\n')
         for look in looks():
             header.write(f'{{"{look["id"]}", {text(json.dumps(look, separators=(",", ":")))}}},\n')
+        header.write('};\nconstexpr Drawn effects[] = {\n')
+        for path in sorted((FACE/'effects').glob('*.json')):
+            item = json.loads(path.read_text(encoding='utf-8'))
+            if item['id'] != path.stem or not item['effect']:
+                raise SystemExit(f'{path.name}: expected an effect with the same id')
+            header.write(f' {{"{item["id"]}", {text(json.dumps(item, separators=(",", ":")))}}},\n')
         header.write('};\n}\n')
     with (folder/'art.h').open('w', encoding='utf-8', newline='\n') as header:
         header.write('#pragma once\nnamespace face {\n')

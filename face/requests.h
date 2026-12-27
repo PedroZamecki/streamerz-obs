@@ -52,6 +52,20 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
                 file = obs_data_get_string(in, "file"), model = obs_data_get_string(in, "model");
     std::string path = obs_data_get_string(in, "design");
     layer.key = obs_data_get_string(in, "key");
+    std::string effect = obs_data_get_string(in, "effect");
+    if (!effect.empty()) {
+        if (!art.empty() || !path.empty()) {
+            why = "choose either an effect or a design";
+            return false;
+        }
+        for (auto &entry : effects)
+            if (effect == entry.id)
+                art = entry.text;
+        if (art.empty()) {
+            why = "unknown effect";
+            return false;
+        }
+    }
     if (look.empty() + art.empty() + picture.empty() + file.empty() + model.empty() + path.empty() != 5 || layer.key.size() > 64 || art.size() > 65536) {
         why = "give one of look, art, model, design, picture or file";
         return false;
@@ -119,6 +133,18 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
         }
         layer.look = std::make_shared<Look>(path.empty() ? design(Json::parse(art), {}, values, layer.options.dye)
                                                          : design_file(path, values, layer.options.dye));
+        if (layer.look->duration) {
+            long long speed;
+            if (!number(in, "speed", 100, 25, 400, speed))
+                throw std::runtime_error("speed must be 25 to 400 percent");
+            layer.speed = float(speed) / 100;
+            layer.started = clock_ns();
+            layer.elapsed = layer.look->impact + .06f;
+            layer.end = layer.started + uint64_t(1e9 * layer.look->duration / layer.speed);
+            layer.key = "streamerz:effect";
+        } else if (layer.key == "streamerz:effect") {
+            throw std::runtime_error("reserved effect key");
+        }
         if (layer.look->behind && !(on_card && Behind::able())) {
             why = "this graphics card can't tell people from the room";
             return false;
@@ -168,6 +194,8 @@ static void control(void *data, calldata_t *params)
             else
                 *old = l;
         }
+    if (request->op == "stop")
+        next.erase(std::remove_if(next.begin(), next.end(), [](auto &l) { return l.started; }), next.end());
     if (request->op == "remove")
         next.erase(std::remove_if(next.begin(), next.end(), [&](auto &l) { return l.key == request->key; }), next.end());
     if (next.size() > most_layers) {
@@ -262,6 +290,17 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
         obs_data_array_push_back(list, item);
         obs_data_release(item);
     }
+    auto shots = obs_data_array_create();
+    for (auto &effect : effects) {
+        auto item = obs_data_create();
+        obs_data_set_string(item, "id", effect.id);
+        if (std::string(obs_data_get_string(in, "effect")) == effect.id)
+            obs_data_set_string(item, "art", effect.text);
+        obs_data_array_push_back(shots, item);
+        obs_data_release(item);
+    }
+    obs_data_set_array(out, "effects", shots);
+    obs_data_array_release(shots);
     obs_data_set_bool(out, "standalone", true);
     obs_data_set_bool(out, "cameraTiming", true);
     obs_data_set_array(out, "looks", list);
@@ -293,6 +332,14 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     };
     if (call.op == "looks")
         return list_looks(in, out);
+    if (call.op == "play") {
+        std::string why;
+        if (!read_layer(in, call.layers.emplace_back(), why))
+            return refuse("invalid", why.c_str());
+        if (!call.layers.front().started)
+            return refuse("invalid", "an effect needs effect.duration");
+        call.op = "add";
+    }
     const bool checking = call.op == "check";
     const bool off = call.op == "off", write = call.op == "set" || call.op == "add" || call.op == "next", preview = call.op == "preview";
     const bool trying = call.op == "try_on";
@@ -301,7 +348,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         call.sync = true;
         call.mic = obs_data_get_string(in, "micUuid");
     }
-    if (!watch && !off && !checking && !write && !trying && !preview && call.op != "status" && call.op != "remove")
+    if (!watch && !off && !checking && !write && !trying && !preview && call.op != "status" && call.op != "stop" && call.op != "remove")
         return refuse("invalid", "an unknown op");
     long long faces, events;
     if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
@@ -322,7 +369,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         call.sway = obs_data_get_bool(in, "sway");
     call.faces = int(faces);
     call.events = int(events);
-    if (write || preview || trying || checking) {
+    if ((write && call.layers.empty()) || preview || trying || checking) {
         std::string why;
         auto list = obs_data_get_array(in, "layers");
         size_t count = obs_data_array_count(list);
@@ -338,10 +385,21 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         if (!ok)
             return refuse("invalid", why.empty() ? "too many looks at once" : why.c_str());
     }
+    if ((preview || checking) && obs_data_get_bool(in, "requireEffect") &&
+        (call.layers.size() != 1 || !call.layers.front().started))
+        return refuse("invalid", "an effect needs effect.duration");
     if (checking)
         return refuse("ready", "");
     if (preview) {
         long long turn, tilt;
+        if (obs_data_has_user_value(in, "frameMs")) {
+            long long frame;
+            if (!number(in, "frameMs", 0, 0, 30000, frame))
+                return refuse("invalid", "frameMs must be 0 to 30000");
+            for (auto &l : call.layers)
+                if (l.started)
+                    l.elapsed = float(frame) / 1000;
+        }
         Preview shot;
         shot.head.cy = .56f;
         if (!number(in, "turn", 0, -45, 45, turn) || !number(in, "tilt", 0, -30, 30, tilt))

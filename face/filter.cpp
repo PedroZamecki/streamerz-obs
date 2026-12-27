@@ -203,7 +203,7 @@ struct Filter {
             fresh = false;
             auto next = wanted.layers;
             for (auto &l : layers)
-                if (std::none_of(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; })) {
+                if (!l.started && std::none_of(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; })) {
                     next.push_back(l);
                     next.back().left = l.left ? l.left : now;
                 }
@@ -220,10 +220,13 @@ struct Filter {
             retry = delay = 0;
             told.retrying = false;
         }
-        for (auto &l : layers)
+        for (auto &l : layers) {
+            if (l.started)
+                l.elapsed = float(double(now > l.started ? now - l.started : 0) * 1e-9) * l.speed;
             if (!l.left && l.end && now >= l.end)
                 l.left = now;
-        layers.erase(std::remove_if(layers.begin(), layers.end(), [&](auto &l) { return l.left && now - l.left > 300000000; }), layers.end());
+        }
+        layers.erase(std::remove_if(layers.begin(), layers.end(), [&](auto &l) { return l.left && (l.started || now - l.left > 300000000); }), layers.end());
         // A tone fades by its layer's name: forget those that are gone.
         for (auto it = tones.begin(); it != tones.end();)
             it = std::any_of(layers.begin(), layers.end(), [&](auto &l) { return l.key == it->first; }) ? std::next(it) : tones.erase(it);

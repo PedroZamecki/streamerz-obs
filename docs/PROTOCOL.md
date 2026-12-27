@@ -302,3 +302,21 @@ client = obs.ReqClient(host="localhost", port=4455, password=os.environ["OBS_PAS
 print(client.send("CallVendorRequest", dict(vendorName="streamerz-face", requestType="filter",
     requestData=dict(op="status", source="Camera")), raw=True)["responseData"])
 ```
+
+### Play once
+
+The `looks` reply includes `effects`, each with an `id`. Ask for `{"op":"looks","effect":"bonk"}`
+for its JSON in `art`. An older module without this list needs an update and an OBS restart.
+
+```json
+{"op":"play","source":"Camera","effect":"bonk","size":100,"speed":100}
+```
+
+Give a shipped effect id, an absolute `design` file path or an inline JSON string in `art`.
+Size is 10 to 300 percent and speed is 25 to 400 percent. A new play replaces the previous effect.
+Send `{"op":"stop","source":"Camera"}` to end just the effect. One-shot keys never loop or
+come back with the scene. Check status if a reply is lost. Sending play again starts a new effect.
+
+Use `check` or `preview` with `requireEffect:true` and one layer such as `{"effect":"bonk"}`.
+Set `frameMs` to sample the motion at a particular time. The default shows the impact.
+See [One-shot effects](LOOKS.md#one-shot-effects) for files, models and keyframes.

@@ -46,6 +46,8 @@ struct Layer {
     Weak picture;                      // an image source of OBS, laid on the anchor
     std::shared_ptr<obs_source_t> own; // that source, when it was made for a file
     std::string asked;                 // as it was asked for, to tell it back
+    uint64_t started = 0;
+    float elapsed = 0, speed = 1;
     uint64_t end = 0;    // when it goes by itself, or 0
     uint64_t left = 0;   // since when it is on its way out, or 0
 };
@@ -122,6 +124,7 @@ struct Particle {
     float age = 0, life = 1, size = 1, angle = 0, spin = 0;
     uint32_t color = 0;
     Kind kind = Heart;
+    uint64_t shot = 0;
 };
 
 // One face on the screen, as drawn: it fades in and out by itself, and things on it sway behind its movement.
@@ -323,6 +326,10 @@ class Scene
             for (size_t i = 0; i < m.look->bends.size(); ++i) {
                 auto &b = m.look->bends[i];
                 float k = l.options.opacity * f.here.soft() * m.when[face].soft() * front * m.bends[face][i].soft();
+                if (l.look->duration) {
+                    float age = l.elapsed - l.look->impact;
+                    k *= age < 0 ? 0.f : std::max(0.f, 1.f - age * 2.6f);
+                }
                 if (k <= 0)
                     continue;
                 auto at = f.pose.at(live(f, b.at));
@@ -358,7 +365,7 @@ class Scene
         Turn rotation;
         if (look && look->animation.duration > 0) {
             auto &a = look->animation;
-            float t = std::fmod(time, a.duration);
+            float t = look->duration && l ? l->elapsed : std::fmod(time, a.duration);
             if (!a.translation.keys.empty())
                 at = at + a.translation.at(t).value * size;
             if (!a.scale.keys.empty())
@@ -552,6 +559,8 @@ class Scene
 
     void release(Made &m, unsigned i, const Shown &f, const Layer &l)
     {
+        if (l.look->duration && (l.elapsed < l.look->impact || l.elapsed > l.look->impact + .35f))
+            return;
         for (size_t k = 0; k < m.look->magic.size(); ++k) {
             auto &g = m.look->magic[k];
             if (g.what >= Rainbow || m.magic[i][k].value <= 0 || !m.when[i].value || !f.serial)
@@ -572,6 +581,7 @@ class Scene
                 p.spin = (chance() - .5f) * 2.4f;
                 p.color = g.colors[std::min(size_t(chance() * float(g.colors.size())), g.colors.size() - 1)];
                 p.kind = g.what;
+                p.shot = l.started;
                 particles.push_back(p);
             }
             m.due[i][k] = std::min(m.due[i][k], 1.f);
@@ -587,6 +597,8 @@ class Scene
                 if (auto it = made.find(l.key); it != made.end() && faces[i].here.value > 0)
                     release(it->second, i, faces[i], l);
         for (auto &p : particles) {
+            if (p.shot && std::none_of(layers.begin(), layers.end(), [&](auto &l) { return l.started == p.shot; }))
+                p.age = p.life;
             p.age += dt;
             p.speed.y += p.speed.z * dt;
             p.speed.x *= 1 - std::min(1.f, .5f * dt);
@@ -612,6 +624,27 @@ class Scene
                         stream(faces[i], m.look->magic[k], m.magic[i][k].value * m.when[i].value, l);
             }
         fly(faces, layers);
+        // Orbit the head in its own coordinate system. These stars live for one draw.
+        auto before = particles.size();
+        for (auto &l : layers) {
+            float age = l.elapsed - l.look->impact;
+            if (!l.look->stars || age < 0 || l.left)
+                continue;
+            for (auto &f : faces)
+                if (f.here.value > 0)
+                    for (int j = 0; j < 5 && particles.size() < sparks; ++j) {
+                        float angle = age * 5 + j * 1.256637f;
+                        Particle p;
+                        p.kind = Star;
+                        p.at = f.pose.at({9 * std::cos(angle), 10 + 1.8f * std::sin(angle), 6 * std::sin(angle)});
+                        p.age = .25f;
+                        p.size = f.pose.scale * (1.4f + .44f * std::sin(angle)) * f.here.value * l.options.size *
+                                 std::clamp((l.look->duration - l.elapsed) * 4, 0.f, 1.f);
+                        p.angle = age * 4 + j;
+                        p.color = j % 2 ? 0x53dcff : 0x2baaff;
+                        particles.push_back(p);
+                    }
+        }
         size_t n = 0;
         for (auto &p : particles) {
             float t = p.age / p.life, in = std::min(1.f, p.age * 7), out = std::clamp((1 - t) * 4, 0.f, 1.f);
@@ -623,6 +656,7 @@ class Scene
             }
             ++n;
         }
+        particles.resize(before);
         if (n) {
             gs_vertexbuffer_flush(spark.vertices);
             with("Shape", [&] { spark.draw(n * 6); });
