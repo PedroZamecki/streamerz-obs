@@ -2,31 +2,13 @@
 // A drawn head, no real person: the canonical face mesh with a skull, hair, ears, neck and shoulders of its own.
 // Each of its points is known exactly, for any turn, size, expression, skin and light.
 #pragma once
-#include "tracking.h"
-#include <cstring>
+#include "dummy.h"
 #include <thread>
 
 namespace fixture
 {
-using face::Point;
-using face::Turn;
+using namespace drawn;
 
-struct Rgb {
-    float r = 0, g = 0, b = 0;
-    Rgb operator*(float k) const { return {r * k, g * k, b * k}; }
-    Rgb operator*(Rgb o) const { return {r * o.r, g * o.g, b * o.b}; }
-    Rgb operator+(Rgb o) const { return {r + o.r, g + o.g, b + o.b}; }
-    static Rgb hex(unsigned c) { return {float(c >> 16 & 255) / 255, float(c >> 8 & 255) / 255, float(c & 255) / 255}; }
-};
-inline Rgb mix(Rgb a, Rgb b, float t)
-{
-    return a * (1 - t) + b * t;
-}
-inline float step(float a, float b, float x)
-{
-    x = std::clamp((x - a) / (b - a), 0.f, 1.f);
-    return x * x * (3 - 2 * x);
-}
 inline float grain(unsigned x, unsigned y, unsigned seed)
 {
     unsigned n = x * 374761393u + y * 668265263u + seed * 2147483647u;
@@ -34,108 +16,30 @@ inline float grain(unsigned x, unsigned y, unsigned seed)
     return float((n ^ (n >> 16)) & 65535) / 65535;
 }
 
-struct Head {
-    // Radians: yaw to the right of the picture, pitch up, roll clockwise. The middle of the face as fractions of the
-    // picture, and pixels in a centimetre for a picture 720 high.
-    float yaw = 0, pitch = 0, roll = 0, cx = .5f, cy = .5f, scale = 17;
-    // Expressions from 0 to 1.
-    float open = 0, smile = 0, brows = 0, left = 0, right = 0, kiss = 0;
+struct Head : Posed {
     unsigned skin = 0xe8b08e, hair = 0x3a2621, eyes = 0x4c7a66, shirt = 0x2f8f83;
     float light = 1, noise = 0, side = -.35f;
     bool glasses = false, hand = false, beard = false;
-    bool portrait = false;
-    void studio()
-    {
-        portrait = true;
-        skin = 0xd59a76;
-        hair = 0x261e28;
-        eyes = 0x8f6541;
-        shirt = 0x333440;
-        side = -.52f;
-        noise = .018f;
-        smile = .32f;
-    }
+    bool dummy = false; // the mannequin of the previews in its place
     int blur = 0;
     unsigned seed = 1;
 
-    static Point canonical(unsigned i) { return face::canonical(i); }
-    static float bell(float x, float y, float rx, float ry) { return std::exp(-(x * x / (rx * rx) + y * y / (ry * ry))); }
-
-    // The skin moved by the expression, still on the canonical head.
-    Point moved(unsigned i) const
+    Dummy mannequin() const
     {
-        auto p = canonical(i);
-        float a = std::abs(p.x), s = p.x < 0 ? -1.f : 1.f;
-        // The lower lip and the jaw, not the upper lip that lies beside it.
-        static constexpr unsigned upper[] = {61,  185, 40,  39,  37,  0,   267, 269, 270, 409, 291, 76,  184, 74,
-                                             73,  72,  11,  302, 303, 304, 408, 306, 62,  183, 42,  41,  38,  12,
-                                             268, 271, 272, 407, 292, 78,  191, 80,  81,  82,  13,  312, 311, 310,
-                                             415, 308};
-        bool above = std::find(std::begin(upper), std::end(upper), i) != std::end(upper);
-        float jaw = above ? 0 : step(-3.9f, -4.6f, p.y) * (1 - .55f * step(3.f, 7.5f, a));
-        Point q = p;
-        float turn = open * .30f * jaw, z = p.z + 2, y = p.y - 1;
-        q.y = 1 + y * std::cos(turn) - z * std::sin(turn);
-        q.z = -2 + z * std::cos(turn) + y * std::sin(turn);
-        q.x *= 1 - .10f * open * bell(p.x, p.y + 4.4f, 4, 1.6f);
-        float corner = bell(a - 2.5f, p.y + 4.4f, 1.3f, 1.2f);
-        q.x += s * smile * (1.15f * corner + .3f * bell(a - 4, p.y + 2, 2.5f, 2.2f));
-        q.y += smile * (.95f * corner + .55f * bell(a - 4, p.y + 1, 2, 2));
-        q.z += smile * (.45f * bell(a - 4, p.y + .8f, 2, 2) - .4f * corner);
-        float lips = bell(p.x, p.y + 4.4f, 3.2f, 1.7f);
-        q.x *= 1 - .42f * kiss * lips;
-        q.z += 1.f * kiss * bell(p.x, p.y + 4.4f, 2, 1.7f);
-        q.y += brows * .95f * bell(a - 3.6f, p.y - 5, 3.4f, 1.5f);
-        // The upper lid comes down on the lower one.
-        float shut = p.x < 0 ? right : left, lid = eyelid(a);
-        if (lid > -1 && p.y > lid && p.y < lid + 1.5f)
-            q.y = p.y + shut * (lid + (p.y - lid) * .03f - p.y) * step(lid + 1.6f, lid + .9f, p.y);
-        if (portrait) {
-            float eye = bell(a - 3.2f, q.y - 2.6f, 2.2f, 1.2f);
-            q.y += (q.y - 2.6f) * eye * .48f;
-            q.x += s * (a - 3.2f) * eye * .15f;
-            q.x *= 1 - .06f * step(-.8f, -6.f, q.y);
-        }
-        if (portrait && !above && q.y < -4.3f)
-            q.y += .26f * bell(p.x, p.y + 4.65f, 1.9f, .6f);
-        return q;
+        Dummy d;
+        static_cast<Posed &>(d) = *this;
+        return d;
     }
-    // Where the lower lid is, for a distance from the middle, or -1.
-    static float eyelid(float a)
-    {
-        static constexpr unsigned lower[] = {362, 382, 381, 380, 374, 373, 390, 249, 263};
-        for (int i = 0; i < 8; ++i) {
-            auto p = canonical(lower[i]), q = canonical(lower[i + 1]);
-            if (a >= p.x && a <= q.x)
-                return p.y + (q.y - p.y) * (a - p.x) / std::max(q.x - p.x, 1e-4f);
-        }
-        return -1;
-    }
-
-    face::Pose pose(unsigned w, unsigned h) const
-    {
-        face::Pose p;
-        p.turn = Turn::from({0, 0, -roll}) * Turn::from({0, yaw, 0}) * Turn::from({-pitch, 0, 0});
-        p.scale = scale * float(h) / 720;
-        // Turned about the middle of the head, not of the face.
-        auto m = p.turn * Point{0, 0, -3} * p.scale;
-        p.origin = {cx * float(w) - m.x, cy * float(h) + m.y, 0};
-        return p;
-    }
-    static Point iris(float s) { return {s * 3.18f, 2.62f, 3.95f}; }
     face::Face truth(unsigned w, unsigned h) const
     {
+        if (dummy)
+            return mannequin().truth(w, h);
         face::Face f;
         f.serial = 1;
         auto p = pose(w, h);
-        for (unsigned i = 0; i < face::mesh_points; ++i)
-            f.at[i] = p.at(moved(i));
-        for (unsigned i = face::mesh_points; i < face::points; ++i) {
-            float t = 1.5707963f * float((i - 468) % 5 - 1), r = (i - 468) % 5 ? .58f : 0;
-            auto c = iris(i < 473 ? -1.f : 1.f);
-            f.at[i] = p.at({c.x + r * std::cos(t), c.y + r * std::sin(t), c.z});
-        }
-        f.scores = {open, brows, smile, std::min(left, right), left - right, right - left, kiss};
+        for (unsigned i = 0; i < face::points; ++i)
+            f.at[i] = p.at(i < face::mesh_points ? moved(i) : eye(i));
+        f.scores = scores();
         return f;
     }
 
@@ -182,12 +86,7 @@ struct Head {
         // Sides of the nose, nostrils and the line from the nose to the mouth.
         c = c * (1 - .55f * bell(a - .72f, p.y + 1.72f, .42f, .20f));
         c = c * (1 - .16f * bell(a - 1.75f, p.y + 1.1f, .22f, .6f));
-        if (portrait) {
-            float browAt = 4.36f + .56f * (1 - std::pow((a - 3.85f) / 2.5f, 2.f)) - .3f * step(4, 5.7f, a);
-            float fullness = step(1.05f, 1.8f, a) * step(5.95f, 3.9f, a);
-            float edge = step(.38f, .12f, std::abs(p.y - browAt) + .24f * (1 - fullness));
-            c = mix(c, Rgb::hex(hair), .92f * edge * step(1, 1.48f, a) * step(6.1f, 5.65f, a));
-        } else if (inside(brow, a, p.y))
+        if (inside(brow, a, p.y))
             c = mix(c, Rgb::hex(hair), .85f * step(0, .16f, away(brow, a, p.y)));
         if (inside(outer, p.x, p.y)) {
             if (inside(inner, p.x, p.y)) {
@@ -210,25 +109,10 @@ struct Head {
             c = mix(Rgb{.03f, .03f, .04f}, c, step(.22f, .27f, r));
             if (std::hypot(p.x - (p.x < 0 ? -1.f : 1.f) * i.x + .18f, p.y - i.y - .2f) < .11f)
                 c = {1, 1, 1};
-            if (portrait) {
-                float x = p.x - std::copysign(i.x, p.x), y = (p.y - i.y - .05f) * 1.32f;
-                r = std::hypot(x, y);
-                float stria = std::sin(32 * std::atan2(y, x) + 3 * r);
-                c = mix(Rgb::hex(eyes) * ((.85f - y * .6f + .07f * stria) * step(.74f, .5f, r)), c, step(.67f, .73f, r));
-                c = mix(Rgb::hex(0x1c1420), c, step(.29f, .35f, r));
-                c = c * (.87f + .13f * step(.48f, 0, y));
-                c = mix(c, Rgb::hex(0xfff7ed), step(.16f, .09f, std::hypot(x + .2f, y - .2f)));
-                c = mix(c, Rgb::hex(0xe4bc91), step(.08f, .03f, std::hypot(x - .28f, y + .24f)));
-            }
-            gloss = portrait ? .04f : .9f;
+            gloss = .9f;
         }
         // Lashes on the upper lid, a softer line on the lower one, and the fold above.
         static const Loop lash{362, 398, 384, 385, 386, 387, 388, 466, 263};
-        if (portrait && shut > .55f && a > 1.5f && a < 4.95f && p.y > 1.4f && p.y < 3.f) {
-            float edge = eyelid(a) - p.y;
-            float ink = step(.18f, .04f, std::abs(edge)) * step(.55f, .9f, shut);
-            c = mix(c, Rgb::hex(0x281522), ink);
-        }
         if (a > 1.4f && a < 5 && p.y > 1.4f && p.y < 4)
             c = mix(c, Rgb{.12f, .07f, .07f}, .9f * step(.13f, .05f, away(lash, a, p.y, false)));
         return c;
@@ -237,6 +121,8 @@ struct Head {
     // Pictures are red, green, blue and full alpha, a byte each. `fine` samples each way for a smooth edge.
     std::vector<uint32_t> pixels(unsigned w, unsigned h, unsigned fine = 1) const
     {
+        if (dummy)
+            return mannequin().pixels(w, h);
         const unsigned W = w * fine, H = h * fine;
         std::vector<Rgb> colour(size_t(W) * H);
         std::vector<float> depth(colour.size(), -1e9f);
@@ -260,11 +146,6 @@ struct Head {
             Rgb lit = c * (Rgb{.33f, .34f, .40f} * (.75f + .25f * n.y) + Rgb{.88f, .83f, .78f} * wrap);
             // Light through the skin at the edge of the shadow.
             lit = lit + c * Rgb{.13f, .03f, .02f} * std::exp(-d * d * 14);
-            if (portrait) {
-                float rimLight = std::pow(std::max(0.f, n.x * .93f + n.y * .35f), 4.f);
-                return c * (Rgb{.55f, .51f, .55f} + Rgb{.66f, .68f, .64f} * wrap) +
-                       Rgb{.32f, .18f, .12f} * spec + Rgb{.27f, .16f, .13f} * rimLight;
-            }
             return lit + Rgb{1, .97f, .93f} * spec;
         };
         // The room.
@@ -280,10 +161,6 @@ struct Head {
                     c = Rgb::hex(0x6d5f86) * (.8f + .3f * v);
                 if (v > .82f && u > .7f)
                     c = Rgb::hex(0x4a3b34);
-                if (portrait) {
-                    c = mix(Rgb::hex(0x1b2431), Rgb::hex(0x577278), bell(u - .37f, v - .41f, .51f, .58f));
-                    c = c + Rgb{.19f, .095f, .035f} * bell(u - .82f, v - .63f, .32f, .29f);
-                }
                 colour[size_t(y) * W + x] = c;
             }
         if (kept) {
@@ -330,57 +207,22 @@ struct Head {
                 return true;
             };
         };
-        if (portrait) {
-            ellipsoid(body, {0, -11, -3.6f}, {3.95f, 10, 5.6f}, [&](Point p, Point n, Rgb &out) {
-                out = shade(skull * (.57f + .29f * step(-8, -12, p.y)), n, .03f);
-                return true;
-            });
-            ellipsoid(body, {0, -18.4f, -6}, {15.5f, 7, 8}, plain(Rgb::hex(shirt), 0));
-            ellipsoid(body, {0, -13.6f, -2.8f}, {4.55f, 3.4f, 5.6f}, plain(Rgb::hex(shirt), .02f));
-        } else {
-            ellipsoid(body, {0, -22.f, -7}, {20, 8.5f, 8}, plain(Rgb::hex(shirt), 0));
-            ellipsoid(body, {0, -11, -6}, {5.1f, 10, 4.6f}, plain(skull * .80f, .05f));
-        }
+        ellipsoid(body, {0, -22.f, -7}, {20, 8.5f, 8}, plain(Rgb::hex(shirt), 0));
+        ellipsoid(body, {0, -11, -6}, {5.1f, 10, 4.6f}, plain(skull * .80f, .05f));
         ellipsoid(place, {0, .6f, -4.6f}, {7.6f, 9.2f, 7.8f}, plain(skull, .1f));
         for (float s : {-1.f, 1.f})
             ellipsoid(place, {s * 8.0f, .4f, -4}, {.95f, 2.9f, 1.9f}, plain(skull * .93f, .1f));
-        if (portrait) {
-            // A swept fringe and a short bob, with locks catching the studio light.
-            auto locks = [&](Point p, Point n, Rgb &out) {
-                if (p.y < -10.8f + .16f * std::sin(p.x * 2))
-                    return false;
-                float arc = .54f * p.x + .15f * p.z + .013f * (p.y - 3) * (p.y - 3) * (p.x > 2 ? 1 : -1);
-                float strand = .6f * std::sin(arc * 5.2f) + .4f * std::sin(arc * 19 + .3f * p.z);
-                float shine = bell(n.y - .63f, n.x + .23f, .23f, .56f);
-                out = shade(Rgb::hex(hair) * (1 + .13f * strand), n, .065f) +
-                      Rgb{.16f,.12f,.12f} * (shine * (.76f + .24f * strand));
-                return true;
-            };
-            ellipsoid(place, {0, -.45f, -8.8f}, {9.85f, 13.35f, 8.98f}, locks);
-            for (float side : {-1.f, 1.f}) {
-                ellipsoid(place, {side * 7.63f, .5f, -.95f}, {2.02f, 8.63f, 3.6f}, locks);
-                ellipsoid(place, {side * 8.16f, -.2f, -2.f}, {1.64f, 7.95f, 3.35f}, locks);
-            }
-            ellipsoid(place, {0, 4, -2.6f}, {9.8f, 9.25f, 10.2f}, [&](Point p, Point n, Rgb &out) {
-                float arc = p.x - 2.05f + .33f * (p.y - 9);
-                float edge = 8.1f - .45f * std::abs(arc) + .25f * std::sin(arc * 1.05f) - .75f * std::max(0.f, std::abs(p.x) - 5.45f);
-                if (p.y < edge || p.y < 2.8f - std::abs(p.x) * .26f)
-                    return false;
-                return locks(p, n, out);
-            });
-        } else {
-            ellipsoid(place, {0, 3.0f, -3.5f}, {8.7f, 10.0f, 9.9f}, [&](Point p, Point n, Rgb &out) {
-                // Down to the ears at the sides, and a parting over the forehead.
-                float line = 8.3f - .06f * p.x * p.x + .35f * std::sin(p.x * .9f + .6f);
-                if (p.z > -4.2f && p.y < line)
-                    return false;
-                if (p.y < -4)
-                    return false;
-                float strand = std::sin(p.x * 3.1f + std::sin(p.z * .5f) * 1.5f) * std::sin(p.x * 7.7f + p.y * .6f);
-                out = shade(Rgb::hex(hair) * (1 + .10f * strand), n, .22f + .1f * strand);
-                return true;
-            });
-        }
+        ellipsoid(place, {0, 3.0f, -3.5f}, {8.7f, 10.0f, 9.9f}, [&](Point p, Point n, Rgb &out) {
+            // Down to the ears at the sides, and a parting over the forehead.
+            float line = 8.3f - .06f * p.x * p.x + .35f * std::sin(p.x * .9f + .6f);
+            if (p.z > -4.2f && p.y < line)
+                return false;
+            if (p.y < -4)
+                return false;
+            float strand = std::sin(p.x * 3.1f + std::sin(p.z * .5f) * 1.5f) * std::sin(p.x * 7.7f + p.y * .6f);
+            out = shade(Rgb::hex(hair) * (1 + .10f * strand), n, .22f + .1f * strand);
+            return true;
+        });
         for (unsigned t = 0; t < face::mesh_triangles; ++t) {
             auto k = face::mesh_indices + t * 3;
             Point p[3];
@@ -418,10 +260,7 @@ struct Head {
                     auto c = paint(skinAt, gloss);
                     auto out = shade(c, n, gloss);
                     // The hair throws a soft shadow on the forehead.
-                    if (portrait)
-                        out = out * (1 - .22f * step(6.f, 8.5f, skinAt.y + .56f * std::abs(skinAt.x - 2)));
-                    else
-                        out = out * (1 - .35f * step(5.6f, 7.4f, skinAt.y + .05f * skinAt.x * skinAt.x));
+                    out = out * (1 - .35f * step(5.6f, 7.4f, skinAt.y + .05f * skinAt.x * skinAt.x));
                     colour[size_t(y) * W + x] = out;
                 }
         }

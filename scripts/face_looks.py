@@ -14,6 +14,10 @@ def text(value):
     return '\n'.join('R"look('+value[i:i+8000]+')look"' for i in range(0, len(value), 8000))
 
 
+def numbers(data):
+    return ',\n'.join(','.join(map(str, data[at:at+64])) for at in range(0, len(data), 64))
+
+
 def looks():
     out = []
     for path in sorted((FACE/'looks').glob('*.json')):
@@ -39,8 +43,9 @@ if __name__ == '__main__':
             if Path(name).name != name:
                 raise SystemExit(f'{name}: put the file beside the look')
             data = (FACE/'looks'/name).read_bytes()
-            rows = (','.join(map(str, data[at:at+64])) for at in range(0, len(data), 64))
-            header.write(f'inline constexpr unsigned char art_{i}[] = {{\n'+',\n'.join(rows)+'};\n')
+            header.write(f'inline constexpr unsigned char art_{i}[] = {{\n'+numbers(data)+'};\n')
+        dummy = (FACE/'dummy.bin').read_bytes()
+        header.write('inline constexpr unsigned char dummy_model[] = {\n'+numbers(dummy)+'};\n')
         header.write('struct Packed { const char *name; const unsigned char *data; unsigned size; };\n')
         header.write('inline constexpr Packed packed[] = {\n')
         header.write(''.join(f'{{"{name}", art_{i}, sizeof art_{i}}},\n' for i, name in enumerate(names))+'};\n}\n')

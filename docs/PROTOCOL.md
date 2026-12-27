@@ -186,7 +186,7 @@ collection.
 | remove | source, key | takes one off |
 | off | source | takes all off and the filter away |
 | check | layers | validates layers without opening a camera or changing the filter |
-| preview | layers, turn, tilt, doing | a picture of these on a drawn head, never of the camera |
+| preview | layers, turn, tilt, doing | a picture of these on a mannequin, never of the camera |
 | try_on | source, layers, faces, name?, smoothing?, sway? | open or update the local window's private camera view |
 
 Only the window uses `try_on`. With no name it opens a single view and returns its random shared memory

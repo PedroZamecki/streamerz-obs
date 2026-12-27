@@ -116,7 +116,7 @@ build with `--config Release`.
 
 ## Testing it
 
-There is no camera, no window and no picture of a person in any test. `face/head.h` draws a head whose points are
+There is no camera, no window and no picture of a person in any test. `tests/head.h` draws a head whose points are
 known exactly, for any turn, size, expression, skin and light.
 
 ```sh
@@ -193,7 +193,13 @@ scripts/on-card.sh scripts/face-gallery.sh OUT build/face-test
 
 After a change to the art that is meant, copy `OUT/looks.png` to `tests/looks.png`.
 
-Streamerz's gallery has a small picture of each look. After such a change, or with a new look, make them again:
+Streamerz's gallery and editor show looks on a mannequin with no face of its own (`face/dummy.h`), from Quaternius'
+[Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html), which is CC0. Where the points
+of a face are on it is known, so nothing is tracked and no person is looked for. It gets two eyes and a mouth only for a
+look that changes them or waits for an expression. `python3 scripts/dummy_model.py UAL1_Standard.glb` makes
+`face/dummy.bin` from the free download.
+
+The gallery has a small picture of each look. After such a change, or with a new look, make them again:
 
 ```sh
 scripts/on-card.sh scripts/face-previews.sh ../streamerz/assets/faces build/face-test

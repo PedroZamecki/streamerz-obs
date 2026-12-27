@@ -18,7 +18,7 @@ add_custom_command(OUTPUT "${made}/people.h"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
 add_custom_command(OUTPUT "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" "${made}"
-  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect compute.glsl ${looks} VERBATIM)
+  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect dummy.bin compute.glsl ${looks} VERBATIM)
 add_custom_target(face-made DEPENDS "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h")
 
 add_library(face-inference STATIC inference.cpp texture.cpp)

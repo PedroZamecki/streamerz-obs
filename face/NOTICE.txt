@@ -18,5 +18,9 @@ They are licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
 The logo was removed, and the arms, materials, position and scale changed. No
 endorsement is implied.
 
+The mannequin in the previews is adapted from the Universal Animation Library
+by Quaternius, under the CC0 1.0 public domain dedication:
+https://quaternius.com/packs/universalanimationlibrary.html
+
 Embedded model images use stb_image by Sean Barrett and contributors, under
 the public domain dedication in ncnn's src/stb_image.h.

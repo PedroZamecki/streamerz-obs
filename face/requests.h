@@ -330,7 +330,6 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     if (preview) {
         long long turn, tilt;
         Preview shot;
-        shot.head.studio();
         shot.head.cy = .56f;
         if (!number(in, "turn", 0, -45, 45, turn) || !number(in, "tilt", 0, -30, 30, tilt))
             return refuse("invalid", "a number is out of bounds");

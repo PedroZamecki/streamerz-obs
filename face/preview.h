@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Looks on the drawn head, so that they can be chosen and written with no camera and nobody in the picture.
+// Looks on a mannequin, so that they can be chosen and written with no camera and nobody in the picture.
 #pragma once
 #include "behind.h"
-#include "head.h"
+#include "dummy.h"
 #include "scene.h"
 #include <util/platform.h>
 
@@ -11,7 +11,7 @@ namespace face
 constexpr unsigned preview_size = 360;
 
 struct Preview {
-    fixture::Head head;
+    drawn::Dummy head;
     unsigned active = 0;
 
     // The face the words ask for.
@@ -39,7 +39,13 @@ struct Preview {
     std::string draw(const std::vector<Layer> &layers) const
     {
         constexpr unsigned n = preview_size;
-        auto pixels = head.pixels(n, n, 2);
+        using People = Card::Cutout;
+        std::vector<float> cover;
+        auto dummy = head;
+        dummy.marks = active;
+        for (auto &l : layers)
+            dummy.marks = dummy.marks || (!l.look->bends.empty() && l.look->magic.empty());
+        auto pixels = dummy.pixels(n, n, &cover);
         auto data = reinterpret_cast<const uint8_t *>(pixels.data());
         auto truth = head.truth(n, n);
         std::array<Shown, limit> shown{};
@@ -60,7 +66,7 @@ struct Preview {
         PixelPass pass;
         Backdrop back;
         Behind behind;
-        gs_texture_t *checks = nullptr;
+        gs_texture_t *checks = nullptr, *known = nullptr;
         for (auto &l : layers)
             if (l.look->when < 0 || (active >> l.look->when & 1)) {
                 auto &t = l.look->tone;
@@ -72,8 +78,16 @@ struct Preview {
                 }
                 back = back.with(l.look->behind, k);
             }
-        if (back)
-            behind.make();
+        // Where the mannequin is, as the model of people would say it.
+        std::vector<float> people(back ? People::w * People::h : 0);
+        for (unsigned i = 0; i < people.size(); ++i) {
+            const unsigned x = i % People::w, y = i / People::w, x1 = ((x + 1) * n - 1) / People::w, y1 = ((y + 1) * n - 1) / People::h;
+            unsigned count = 0;
+            for (unsigned v = y * n / People::h; v <= y1; ++v)
+                for (unsigned u = x * n / People::w; u <= x1; ++u, ++count)
+                    people[i] += cover[v * n + u];
+            people[i] /= float(count);
+        }
         obs_enter_graphics();
         auto picture = gs_texture_create(n, n, GS_RGBA, 1, &data, 0);
         copy = gs_stagesurface_create(n, n, GS_RGBA);
@@ -82,8 +96,11 @@ struct Preview {
             // What pops up or flies has had a second and a half to do so.
             scene.settle(layers, shown, float(n), float(n));
             auto image = (tone || pass) ? render(plain, n, n, [&] { scene.toned(picture, tone, pass, 1.5); }) : picture;
-            if (image && back)
-                image = behind.draw(scene, picture, image, n, n, back, 1, 1, 0);
+            if (image && back) {
+                auto from = reinterpret_cast<const uint8_t *>(people.data());
+                known = gs_texture_create(People::w, People::h, GS_R32F, 1, &from, 0);
+                image = known ? behind.draw(scene, picture, image, n, n, back, 1, 1, 0, known) : nullptr;
+            }
             if (back.clear > 0) {
                 // Nothing there, as drawing programs show it.
                 std::vector<uint32_t> squares(n * n);
@@ -122,6 +139,7 @@ struct Preview {
         scene.clear();
         behind.clear();
         gs_texture_destroy(checks);
+        gs_texture_destroy(known);
         gs_texrender_destroy(plain);
         gs_texrender_destroy(whole);
         gs_stagesurface_destroy(copy);

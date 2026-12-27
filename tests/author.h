@@ -43,7 +43,7 @@ static int author(int argc, char **argv)
         movie.open(argv[3], std::ios::binary);
     for (unsigned i = 0; i < frames; ++i) {
         fixture::Head head;
-        head.studio();
+        head.dummy = true;
         head.cy = .56f;
         head.scale = 21;
         float t = float(i) / 30;

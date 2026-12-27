@@ -304,7 +304,7 @@ static void test_life()
               "a look with a file of its own");
     }
 
-    // Looks on the drawn head: no filter, no thread, and the camera is never asked.
+    // Looks on the mannequin: no filter, no thread, and the camera is never asked.
     {
         auto plain = ask(R"({"op":"preview"})"), cat = ask(R"({"op":"preview","layers":[{"look":"cat"}]})"),
              turned = ask(R"({"op":"preview","turn":30,"tilt":-10,"layers":[{"look":"cat"}]})"),
@@ -611,11 +611,13 @@ static void draw_previews(const std::string &folder)
         for (auto word : face::names)
             if (text.find("\"when\":\"" + std::string(word) + "\"") != std::string::npos)
                 doing = word;
-        auto in = obs_data_create_from_json(("{\"op\":\"preview\",\"doing\":\"" + doing + "\",\"turn\":-12,\"layers\":[{\"look\":\"" + name + "\"}]}").c_str()),
+        // What a shape does to a face is clearest from the front.
+        const char *turn = text.find("\"group\":\"shape\"") != std::string::npos ? "0" : "-12";
+        auto in = obs_data_create_from_json(("{\"op\":\"preview\",\"doing\":\"" + doing + "\",\"turn\":" + turn + ",\"layers\":[{\"look\":\"" + name + "\"}]}").c_str()),
              out = obs_data_create();
         face::request(in, out, nullptr);
         std::string rgb = obs_data_get_string(out, "rgb");
-        check(!rgb.empty(), "a preview");
+        check(!rgb.empty(), (name + ": " + obs_data_get_json(out)).c_str());
         std::ofstream(folder + "/" + name + ".rgb.b64") << rgb;
         obs_data_release(in);
         obs_data_release(out);

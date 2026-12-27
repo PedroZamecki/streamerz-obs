@@ -16,9 +16,10 @@ class Face(unittest.TestCase):
         for source in CODE:
             text = source.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(#include.*(tests/|stage\.h)|struct Script)', source.name)
-            # The drawn head is for previews only.
-            if source.name not in ('head.h', 'preview.h'):
-                self.assertNotRegex(text, r'(#include.*head\.h|fixture::)', source.name)
+            self.assertNotRegex(text, r'(#include.*head\.h|fixture::)', source.name)
+            # The mannequin is for previews only.
+            if source.name not in ('dummy.h', 'preview.h'):
+                self.assertNotRegex(text, r'(#include.*dummy\.h|drawn::)', source.name)
             if source.name == 'assets.h':
                 self.assertEqual(text.count('#include <fstream>'), 1)
                 self.assertIn('std::ifstream in(file, std::ios::binary)', text)
@@ -31,7 +32,7 @@ class Face(unittest.TestCase):
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
                          {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'ageMs', 'ageKnown', 'cameraFps', 'cameraTiming', 'caughtMs', 'late', 'mic', 'obsFps', 'faces', 'pictures', 'exact', 'size', 'rgb'})
-        # The one picture in an answer is of the drawn head: what makes it can't reach a source of OBS, and an
+        # The one picture in an answer is of the mannequin: what makes it can't reach a source of OBS, and an
         # answer with it is given before any camera is looked for.
         shot = (ROOT/'face/preview.h').read_text(encoding='utf-8')
         self.assertNotRegex(shot, r'\b(obs_source\w*|obs_get_\w+|obs_filter\w*|capture|Capture|Filter|Worker)\b')

@@ -158,7 +158,7 @@ with no path or URL. A sprite sheet lays its frames out in one horizontal row. S
 
 ## Check and render
 
-Build the tests in [FACE.md](FACE.md) once. These commands use isolated libobs and the drawn head. They never
+Build the tests in [FACE.md](FACE.md) once. These commands use isolated libobs and the mannequin. They never
 start OBS Studio or open a camera. On Linux run the render command under a private display as shown.
 
 ```sh

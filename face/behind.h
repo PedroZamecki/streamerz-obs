@@ -20,6 +20,12 @@ class Behind
         card = nullptr;
         looked = 0;
     }
+    gs_texture_t *shrunk(Scene &scene, gs_texture_t *camera)
+    {
+        if (!copy)
+            copy = gs_texrender_create(GS_RGBA_UNORM, GS_ZS_NONE);
+        return copy ? render(copy, Card::Cutout::w, Card::Cutout::h, [&] { scene.shrunk(camera, Card::Cutout::w, Card::Cutout::h); }) : nullptr;
+    }
     gs_texture_t *look(Scene &scene, gs_texture_t *camera, uint64_t now, uint64_t taken, unsigned hz)
     {
         warm(now);
@@ -28,9 +34,7 @@ class Behind
         // Once for each picture, or a little early, so that one that comes a moment sooner isn't left out.
         if (looked && (taken == seen || (hz && now >= looked && now < looked + 900000000 / hz)))
             return cutout.mask;
-        if (!copy)
-            copy = gs_texrender_create(GS_RGBA_UNORM, GS_ZS_NONE);
-        auto picture = copy ? render(copy, Card::Cutout::w, Card::Cutout::h, [&] { scene.shrunk(camera, Card::Cutout::w, Card::Cutout::h); }) : nullptr;
+        auto picture = shrunk(scene, camera);
         if (!picture || !card->find(picture, cutout))
             return nullptr;
         looked = now;
@@ -69,22 +73,14 @@ class Behind
                 new std::shared_ptr<Card>(card), false);
         }
     }
-    // For one picture there and then. Not on the graphics thread.
-    void make()
-    {
-        obs_enter_graphics();
-        card = Card::shared(Card::People);
-        obs_leave_graphics();
-        card->make();
-    }
     bool settled(uint64_t now) const { return (card && card->ready()) || (asked && now > asked + 1000000000); }
     // While nothing is known yet, or no longer, all of it is room: what a person hides never shows by accident.
     // `camera` is what the model sees, and `image` the same picture as it will be shown. It was taken at `taken`, and
-    // `hz` is how often to look at most, or 0 for each one.
+    // `hz` is how often to look at most, or 0 for each one. With `known` there is nothing to look for.
     gs_texture_t *draw(Scene &scene, gs_texture_t *camera, gs_texture_t *image, unsigned w, unsigned h, const Backdrop &of, uint64_t now,
-                       uint64_t taken, unsigned hz)
+                       uint64_t taken, unsigned hz, gs_texture_t *known = nullptr)
     {
-        auto mask = look(scene, camera, now, taken, hz);
+        auto mask = !known ? look(scene, camera, now, taken, hz) : shrunk(scene, camera) ? known : nullptr;
         gs_texture_t *blurred = nullptr;
         if (of.blur > 0) {
             // What is behind, at a quarter of the size and without the people, or they would shine around themselves.
