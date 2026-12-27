@@ -222,6 +222,28 @@ static void test_life()
     auto raw = pose(head);
     check(frame() == raw && !obs_source_filter_count(camera), "nothing on the camera");
 
+    check(says(ask(R"({"op":"set","layers":[{"look":"cat"},{"look":"shades","seconds":9}],"faces":2})"), "ready"), "wear two looks");
+    {
+        auto props = obs_source_properties(filter()->self);
+        check(obs_properties_get(props, "pick") && obs_properties_get(props, "add"), "controls in OBS");
+        obs_properties_destroy(props);
+        auto saved = obs_save_source(camera);
+        obs_data_set_string(saved, "name", "Reloaded");
+        obs_data_erase(saved, "uuid");
+        auto loaded = obs_load_source(saved);
+        obs_data_release(saved);
+        check(loaded, "load the scene");
+        obs_wait_for_destroy_queue();
+        auto child = obs_source_get_filter_by_name(loaded, face::title);
+        check(child, "filter kept in collection");
+        auto &restored = static_cast<face::Filter *>(obs_obj_get_data(child))->wanted;
+        check(restored.faces == 2 && restored.layers.size() == 1 && restored.layers.front().key == "cat", "only lasting looks return");
+        obs_source_release(child);
+        obs_source_release(loaded);
+    }
+    check(says(ask(R"({"op":"next","group":"animals"})"), "shades"), "stepping leaves timers alone");
+    check(says(ask(R"({"op":"next","group":"missing"})"), "invalid"), "bad group refused");
+    ask(R"({"op":"off"})");
     check(says(ask(R"({"op":"watch"})"), "\"ready\"") && obs_source_filter_count(camera) == 1, "a look at the camera itself");
     frame();
     now += 2000000000ull;

@@ -172,8 +172,9 @@ and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom
 ## Face filters (separate module)
 
 Vendor `streamerz-face`, request `filter`. How it works is in [FACE.md](FACE.md). It opens no camera itself: it works on
-a DirectShow, V4L2 or PipeWire camera that is already in OBS. What is on is kept in memory only, never in the scene
-collection.
+a DirectShow, V4L2 or PipeWire camera that is already in OBS. OBS saves lasting layers and tracking options in the scene collection. Timed layers and event subscriptions
+are for this session only. The `looks` reply advertises `standalone: true` on modules that support this. `maxFaces`
+in status is the chosen limit, while `faces` counts faces seen. A renamed filter works too.
 
 | op | fields | does |
 | --- | --- | --- |
@@ -183,11 +184,15 @@ collection.
 | catch_up | source | drops the pictures that wait in OBS, once. The camera stays buffered or not, as it was |
 | set | source, layers, faces, events, quality | puts these on in place of all others |
 | add | source, layers, quality | puts these on too. One with the same key takes its place |
+| next | source, group? | step through the gallery, leaving timed layers alone |
 | remove | source, key | takes one off |
 | off | source | takes all off and the filter away |
 | check | layers | validates layers without opening a camera or changing the filter |
 | preview | layers, turn, tilt, doing | a picture of these on a mannequin, never of the camera |
 | try_on | source, layers, faces, name?, smoothing?, sway? | open or update the local window's private camera view |
+
+With `replaceGroup: true`, adding a lasting layer takes off lasting layers of the same group.
+Without it the original key-based behaviour is unchanged.
 
 Only the window uses `try_on`. With no name it opens a single view and returns its random shared memory
 `name` and `revision`. With that name and the same camera it replaces the private looks. No picture is
@@ -269,3 +274,31 @@ one is lost. No picture, point or score is ever in an answer or an event.
 checks the same layers that `set`, `add`, `try_on` and `preview` use. It needs no camera name. It returns
 `ready` or `invalid` with `why`. On save, resend `add` with the same key to reload a design and its files.
 Use distinct keys for multiple designs. Files are local to the computer running OBS.
+
+### Use without Streamerz
+
+In OBS, open the camera's Filters, add **Streamerz face filters** and pick a look. Use **Add layer**
+to combine looks, or **Wear only this look** to start over. Bind toggle, next and previous in Settings,
+Hotkeys. Filters belong to their camera. A change made through the connection also belongs to that scene collection.
+
+Connect a client to OBS's authenticated WebSocket. In a Stream Deck action that sends OBS raw requests,
+choose `CallVendorRequest` and use this request data. Replace Camera with the source's name.
+
+```json
+{"vendorName":"streamerz-face","requestType":"filter","requestData":{"op":"add","source":"Camera","layers":[{"look":"cat","seconds":10}]}}
+```
+
+In Streamer.bot, add an OBS Raw sub-action and send this request.
+
+```json
+{"requestType":"CallVendorRequest","requestData":{"vendorName":"streamerz-face","requestType":"filter","requestData":{"op":"next","source":"Camera","group":"hats"}}}
+```
+
+A Python script with obsws-python can use the same API. Read the password from your environment.
+
+```python
+import os, obsws_python as obs
+client = obs.ReqClient(host="localhost", port=4455, password=os.environ["OBS_PASSWORD"], timeout=5)
+print(client.send("CallVendorRequest", dict(vendorName="streamerz-face", requestType="filter",
+    requestData=dict(op="status", source="Camera")), raw=True)["responseData"])
+```

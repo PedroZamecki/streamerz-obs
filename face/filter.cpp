@@ -68,7 +68,8 @@ struct Filter {
     obs_source_t *self;
     std::mutex lock;
     Wanted wanted;
-    bool fresh = false;
+    bool fresh = false, pending = false, restoring = false;
+    std::string error;
     Told told;
     // A filter that is only there to measure goes by itself. One that left the camera can't take a request any more.
     uint64_t stays = 0;
@@ -675,6 +676,7 @@ struct Filter {
 } // namespace face
 
 #include "requests.h"
+#include "standalone.h"
 
 const char *obs_module_name()
 {
@@ -686,12 +688,18 @@ bool obs_module_load()
     obs_source_info info{};
     info.id = face::id;
     info.type = OBS_SOURCE_TYPE_FILTER;
-    // Only made by a request: nothing for the list of filters in OBS.
-    info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED;
+    info.output_flags = OBS_SOURCE_VIDEO;
+    info.get_properties = face::properties;
+    info.save = face::save_filter;
+    info.load = [](void *data, obs_data_t *settings) {
+        if (obs_data_has_user_value(settings, "layers"))
+            face::change(*static_cast<face::Filter *>(data), "restore", settings);
+    };
     info.get_name = [](void *) -> const char * { return face::title; };
     info.create = [](obs_data_t *, obs_source_t *s) -> void * {
         auto f = new face::Filter(s);
         proc_handler_add(obs_source_get_proc_handler(s), "void face_control(ptr request)", face::control, f);
+        face::shortcuts(*f);
         return f;
     };
     info.filter_video = [](void *data, obs_source_frame *frame) {

@@ -132,7 +132,7 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
 
 struct Request {
     std::string op, key, mic;
-    bool sync = false, created = false, gone = false;
+    bool replace_group = false, restore = false, sync = false, created = false, gone = false;
     std::vector<Layer> layers;
     int faces = 0, events = -1, quality = -1, repair = -1, sway = -1;
     long long maxMs = -1, smoothing = -1;
@@ -148,12 +148,20 @@ static void control(void *data, calldata_t *params)
     std::lock_guard guard(f.lock);
     if ((request->gone = f.leaving))
         return;
+    if (request->restore && !f.restoring)
+        return;
     auto &all = f.wanted.layers;
     auto now = clock_ns();
     all.erase(std::remove_if(all.begin(), all.end(), [&](auto &l) { return l.end && now >= l.end; }), all.end());
     auto next = request->op == "set" ? request->layers : all;
-    if (request->op == "add")
+    if (request->op == "next")
+        next.erase(std::remove_if(next.begin(), next.end(), [](auto &l) { return !l.end; }), next.end());
+    if (request->op == "add" || request->op == "next")
         for (auto &l : request->layers) {
+            if (request->replace_group && !l.end && !l.look->group.empty())
+                next.erase(std::remove_if(next.begin(), next.end(), [&](auto &n) {
+                    return !n.end && n.look->group == l.look->group;
+                }), next.end());
             auto old = std::find_if(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; });
             if (old == next.end())
                 next.push_back(l);
@@ -176,6 +184,8 @@ static void control(void *data, calldata_t *params)
         }
     } else if (request->op != "status") {
         f.transient = false;
+        f.restoring = false;
+        f.error.clear();
         all = next;
         if (request->faces)
             f.wanted.faces = unsigned(request->faces);
@@ -213,6 +223,7 @@ static void control(void *data, calldata_t *params)
     obs_data_set_int(request->out, "rate", f.told.hz);
     obs_data_set_string(request->out, "quality", qualities[unsigned(f.wanted.quality)]);
     obs_data_set_int(request->out, "delayMs", f.told.delayMs);
+    obs_data_set_int(request->out, "maxFaces", f.wanted.faces);
     obs_data_set_int(request->out, "faces", f.told.faces);
     obs_data_set_int(request->out, "pictures", f.told.pictures);
     obs_data_set_int(request->out, "exact", f.told.exact);
@@ -251,6 +262,7 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
         obs_data_array_push_back(list, item);
         obs_data_release(item);
     }
+    obs_data_set_bool(out, "standalone", true);
     obs_data_set_bool(out, "cameraTiming", true);
     obs_data_set_array(out, "looks", list);
     obs_data_array_release(list);
@@ -273,6 +285,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     call.op = obs_data_get_string(in, "op");
     call.key = obs_data_get_string(in, "key");
     call.out = out;
+    call.replace_group = obs_data_get_bool(in, "replaceGroup");
     auto refuse = [&](const char *state, const char *why) {
         obs_data_set_string(out, "state", state);
         if (*why)
@@ -281,7 +294,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     if (call.op == "looks")
         return list_looks(in, out);
     const bool checking = call.op == "check";
-    const bool off = call.op == "off", write = call.op == "set" || call.op == "add", preview = call.op == "preview";
+    const bool off = call.op == "off", write = call.op == "set" || call.op == "add" || call.op == "next", preview = call.op == "preview";
     const bool trying = call.op == "try_on";
     const bool watch = call.op == "watch" || call.op == "catch_up";
     if (write && obs_data_has_user_value(in, "micUuid")) {
@@ -344,6 +357,39 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         obs_data_set_string(out, "rgb", base64(rgb).c_str());
         return refuse("ready", "");
     }
+    if (call.op == "next") {
+        std::string group = obs_data_get_string(in, "group");
+        std::vector<std::string> names;
+        for (auto &[name, text] : gallery())
+            if (group.empty() || Json::parse(text)["group"].text == group)
+                names.push_back(name);
+        if (names.empty())
+            return refuse("invalid", "unknown look group");
+        auto query = obs_data_create(), answer = obs_data_create();
+        obs_data_set_string(query, "source", obs_data_get_string(in, "source"));
+        obs_data_set_string(query, "op", "status");
+        request(query, answer, nullptr);
+        obs_data_release(query);
+        auto layers = obs_data_get_array(answer, "layers");
+        size_t index = 0;
+        for (size_t i = 0; i < obs_data_array_count(layers); ++i) {
+            auto layer = obs_data_array_item(layers, i);
+            auto it = std::find(names.begin(), names.end(), obs_data_get_string(layer, "look"));
+            if (it != names.end() && !obs_data_get_int(layer, "left"))
+                index = (it - names.begin() + 1) % names.size();
+            obs_data_release(layer);
+        }
+        obs_data_array_release(layers);
+        obs_data_release(answer);
+        auto pick = obs_data_create();
+        obs_data_set_string(pick, "look", names[index].c_str());
+        call.layers.clear();
+        std::string why;
+        bool ok = read_layer(pick, call.layers.emplace_back(), why);
+        obs_data_release(pick);
+        if (!ok)
+            return refuse("invalid", why.c_str());
+    }
     auto parent = obs_get_source_by_name(obs_data_get_string(in, "source"));
     if (!camera(parent)) {
         obs_source_release(parent);
@@ -357,6 +403,13 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     // Again when the one that was there is just going.
     for (unsigned again = 0; again < 2; ++again) {
         auto filter = obs_source_get_filter_by_name(parent, title);
+        // A person may have renamed the filter in OBS.
+        if (!filter)
+            obs_source_enum_filters(parent, [](obs_source_t *, obs_source_t *child, void *context) {
+                auto &found = *static_cast<obs_source_t **>(context);
+                if (!found && !strcmp(obs_source_get_id(child), id))
+                    found = obs_source_get_ref(child);
+            }, &filter);
         call.created = call.gone = false;
         if (filter && strcmp(obs_source_get_id(filter), id)) {
             refuse("conflict", "another filter has this name");
