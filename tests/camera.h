@@ -54,6 +54,14 @@ static void checks()
     for (int i = 0; i < 6; ++i)
         p.held(false, 2);
     check(p.depth == 2 && !p.late, "two pictures only when one isn't enough");
+    p = {};
+    p.depth = 1;
+    for (int i = 0; i < 400; ++i)
+        p.held(i % 20 != 0, 2);
+    check(p.depth == 1, "a late one now and then changes nothing");
+    for (int i = 0; i < 400; ++i)
+        p.held(i % 8 != 0, 2);
+    check(p.depth == 2 && !p.late, "one late in eight is a camera that stutters: one picture more");
     for (int i = 0; i < 100; ++i)
         p.held(false, 2);
     check(p.depth == 2 && p.late, "no more than allowed, and then it is too slow");

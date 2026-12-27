@@ -97,7 +97,7 @@ struct Filter {
     gs_texrender_t *history[most + 1]{};
     uint64_t stamp[most + 1]{}, displayed = 0, shown_time = 0;
     unsigned repeats = 0;
-    uint64_t previous = 0, tickAt = 0, worn = 0;
+    uint64_t previous = 0, tickAt = 0, worn = 0, judged = 0;
     // The time of the picture OBS picked, plus one. 0 for a source that draws itself, and until a camera's next one.
     // OBS picks just before it draws, and asking for the picture (obs_source_get_frame) would take it from the camera.
     uint64_t picture = 0, seen_at = 0, moved_by = 0;
@@ -170,7 +170,7 @@ struct Filter {
         for (auto &one : answers)
             one = {};
         active = 0;
-        previous = asked_at = shown_time = 0;
+        previous = asked_at = shown_time = judged = 0;
         answered = repeats = 0;
         shown = {};
         if (!keepDelay) {
@@ -447,8 +447,11 @@ struct Filter {
         if (!each || !result().time)
             return slot;
         const bool there = about(time(slot)), glued = quality == Quality::Glued;
-        if (depth && advance && slot == depth && answered > 15)
+        // Once for each picture of the camera, when it is due: OBS may show one twice.
+        if (depth && advance && slot == depth && answered > 15 && time(slot) != judged) {
+            judged = time(slot);
             pace.held(there, cap);
+        }
         if (!there && (glued || !pace.late) && repeats < (glued ? 8 : cap ? 3 : 1))
             for (unsigned i = slot + 1; i <= depth + 1 && time(i) && time(i) >= shown_time; ++i)
                 if (about(time(i)))

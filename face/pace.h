@@ -45,7 +45,9 @@ struct Pace {
     // too slow for this until most are in time again.
     void held(bool there, unsigned cap)
     {
-        if (missed(there)) {
+        // A late one shows the last picture again. The sound waits as long as the camera, so with room for more delay
+        // one in ten is already too many.
+        if (missed(there, depth < cap ? 9 : 2)) {
             if ((late = depth >= cap))
                 misses = 12;
             else
@@ -55,12 +57,12 @@ struct Pace {
     }
 
   private:
-    // Six late ones in a row, or more than a third of them for longer. One hiccup changes nothing.
-    bool missed(bool there)
+    // Six late ones in a row, or for longer more than one for each `weight` in time. One hiccup changes nothing.
+    bool missed(bool there, unsigned weight = 2)
     {
         if (there)
             misses -= misses > 0;
-        else if ((misses += 2) >= 12) {
+        else if ((misses += weight) >= 6 * weight) {
             misses = 0;
             return true;
         }
