@@ -9,6 +9,7 @@
 #include "looks.h"
 #include "preview.h"
 #include "../src/memory.h"
+#include <obs-frontend-api.h>
 #include <obs-websocket-api.h>
 #include <util/platform.h>
 #ifdef __GLIBC__

@@ -165,12 +165,33 @@ struct Request {
     obs_data_t *out;
 };
 
+// The part of what is on that the scene collection keeps: not the timed layers, not who is listening.
+static std::string lasting(const Wanted &w)
+{
+    std::string text;
+    for (auto &l : w.layers)
+        if (!l.end)
+            text += l.asked + '\n';
+    for (unsigned value : {w.faces, unsigned(w.quality), w.maxMs, w.smoothing, unsigned(w.sway), unsigned(w.repair)})
+        text += std::to_string(value) + ' ';
+    return text;
+}
+
 static void control(void *data, calldata_t *params)
 {
     auto &f = *static_cast<Filter *>(data);
     auto request = static_cast<Request *>(calldata_ptr(params, "request"));
     if (!request)
         return;
+    // Declared before the lock, so it runs after it: what lasts goes to disk at once, not only when OBS closes.
+    struct Save {
+        bool due = false;
+        ~Save()
+        {
+            if (due)
+                obs_frontend_save();
+        }
+    } save;
     std::lock_guard guard(f.lock);
     if ((request->gone = f.leaving))
         return;
@@ -211,6 +232,7 @@ static void control(void *data, calldata_t *params)
             f.flush.asked = true;
         }
     } else if (request->op != "status") {
+        const auto kept = lasting(f.wanted);
         f.transient = false;
         f.restoring = false;
         f.error.clear();
@@ -233,6 +255,7 @@ static void control(void *data, calldata_t *params)
         if (request->sync)
             f.microphone.set(request->mic);
         f.fresh = true;
+        save.due = !request->restore && lasting(f.wanted) != kept;
     }
     auto list = obs_data_array_create();
     for (auto &l : all) {
@@ -472,8 +495,10 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         if (filter && strcmp(obs_source_get_id(filter), id)) {
             refuse("conflict", "another filter has this name");
         } else if (off) {
-            if (filter)
+            if (filter) {
                 take_off(parent, filter);
+                obs_frontend_save();
+            }
             refuse("ready", "");
         } else {
             if (!filter && (write || watch)) {

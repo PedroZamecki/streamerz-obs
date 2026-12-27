@@ -172,7 +172,7 @@ and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom
 ## Face filters (separate module)
 
 Vendor `streamerz-face`, request `filter`. How it works is in [FACE.md](FACE.md). It opens no camera itself: it works on
-a DirectShow, V4L2 or PipeWire camera that is already in OBS. OBS saves lasting layers and tracking options in the scene collection. Timed layers and event subscriptions
+a DirectShow, V4L2 or PipeWire camera that is already in OBS. OBS saves lasting layers and tracking options in the scene collection, at once after each change. Timed layers and event subscriptions
 are for this session only. The `looks` reply advertises `standalone: true` on modules that support this. `maxFaces`
 in status is the chosen limit, while `faces` counts faces seen. A renamed filter works too.
 
