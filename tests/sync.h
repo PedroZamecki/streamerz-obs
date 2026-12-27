@@ -4,10 +4,12 @@
 // steady tone, where any click shows.
 #pragma once
 #include "async.h"
+#include <algorithm>
 #include <chrono>
 #include <media-io/audio-io.h>
 #include <media-io/video-io.h>
 #include <thread>
+#include <vector>
 
 namespace in_step
 {
@@ -88,25 +90,24 @@ static double measure(const char *what, unsigned seconds)
     }
     os_sleep_ms(seconds * 1000 + 300);
     std::lock_guard hold(guard);
-    double sum = 0, low = 1e9, high = -1e9;
-    unsigned count = 0;
+    std::vector<double> all;
     for (auto flash : flashes)
         for (auto beep : beeps)
-            if (auto off = (double(beep) - double(flash)) / 1e6; std::abs(off) < 400) {
-                sum += off;
-                low = std::min(low, off);
-                high = std::max(high, off);
-                ++count;
-            }
-    check(count + 2 >= seconds, "a flash and a beep every second");
+            if (auto off = (double(beep) - double(flash)) / 1e6; std::abs(off) < 400)
+                all.push_back(off);
+    check(all.size() + 2 >= seconds, "a flash and a beep every second");
+    std::sort(all.begin(), all.end());
+    // The usual one: a single picture that a busy computer drew late says nothing.
+    const double usual = all[all.size() / 2];
     auto f = filter();
     printf("%-34s camera held back %3u ms, sound %+6.1f ms from the picture (%+.1f to %+.1f), sharpest bend %.4f\n", what,
-           f ? f->told.delayMs.load() : 0u, sum / count, low, high, roughest);
+           f ? f->told.delayMs.load() : 0u, usual, all.front(), all.back(), roughest);
     fflush(stdout);
     // From the change that came before. The tone itself bends by 0.0002.
-    check(roughest < .001, "no click");
+    // Without our filter a click is OBS's own, when it makes more room for late sound.
+    check(!f || roughest < .001, "no click");
     roughest = 0;
-    return sum / count;
+    return usual;
 }
 
 static int test()
