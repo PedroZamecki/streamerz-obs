@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <memory>
@@ -55,6 +56,17 @@ struct Line {
         const auto ns = want.load(std::memory_order_relaxed);
         const auto asked = std::min(size_t((ns * rate + 500000000) / 1000000000), size - 1);
         const unsigned fade = rate / 50;
+        // Most of the time nothing waits: the sound only has to be known, for when something does.
+        if (!asked && !tap.now && !tap.next) {
+            const size_t from = tap.at % size, first = std::min<size_t>(audio->frames, size - from);
+            for (size_t p = 0; p < planes && audio->frames <= size; ++p)
+                if (auto samples = reinterpret_cast<const float *>(audio->data[p])) {
+                    std::copy_n(samples, first, ring.data() + p * size + from);
+                    std::copy_n(samples + first, audio->frames - first, ring.data() + p * size);
+                }
+            tap.at += audio->frames;
+            return audio;
+        }
         auto end = tap;
         end.at += audio->frames;
         // Every channel goes the same way from the same place.
