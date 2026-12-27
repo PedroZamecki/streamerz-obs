@@ -135,6 +135,7 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
 | `face-test long` | memory after thousands of pictures |
 | `face-test latency 30 automatic 24` | how far a look is from the face, on a camera of 24 pictures a second and an OBS of 30 |
+| `face-test clip drawn '{"op":"set","layers":[{"look":"cat"}]}'` | a moving head fed in as a webcam: every picture has its own tracking. With `try_on`, what the window's preview shows |
 | `face-test sync` | the sound against the picture while the camera is held back, and that nothing clicks |
 | `face-test cameras` | ten minutes of a camera with hiccups, buffered or not, with and without the filter |
 | `face-test cameras hiccup` | staying behind, seeing it, and catching up by hand and by itself |
@@ -154,6 +155,19 @@ or lightest. The drawn head holds still with grain and then turns 37 degrees eac
 The test compares the nose used by the filter with the known nose in the displayed picture. It reports the
 component of error along its velocity as delay, mean and peak distance on turns, and movement per still frame.
 Camera delay in Glued is separate.
+
+### A film of your own as the webcam
+
+```sh
+scripts/on-card.sh build/face-test clip FILM.mp4 TRUTH                       # finds the face in each picture, once
+scripts/on-card.sh build/face-test clip FILM.mp4 TRUTH '{"op":"set","quality":"glued","layers":[{"look":"cat"}]}'
+scripts/on-card.sh build/face-test clip FILM.mp4 TRUTH '{"op":"try_on","layers":[{"look":"cat"}]}' OUT.mp4
+```
+
+The film is played at its own pace through a camera source of OBS, with the unevenness of a webcam. Each picture that
+comes out is compared with where the face is in that very picture. It says how many had tracking of their own, how far
+behind a look is in ms and points, and with OUT it writes what came out. It needs ffmpeg. Nothing else of the film is kept,
+and a film of a person belongs in no repository: the tests use a drawn head.
 
 ### One minute benchmark
 
@@ -244,15 +258,35 @@ says which one that is. It is only read there: `obs_source_get_frame` would take
 
 `face/pace.h` decides how a head and its picture come together:
 
+- A picture is only shown with the face found in it. In all modes but Lightest every picture is looked at when the models
+  are on the card. On the processor every one is in Always exact and Never delay, and in Automatic when it keeps up.
 - The answer about a new picture is waited for, and the look drawn on that very picture. The wait for the card and the
-  worker has one limit together: 10 ms, a third of a picture, or 60% of OBS's time for it, whichever ends first. The
-  graphics thread sleeps meanwhile.
+  worker has one limit together: half a picture, or 60% of OBS's time for it, whichever ends first. The graphics thread
+  sleeps meanwhile.
+- When an answer is late anyway, the last picture that has one stays on: up to 3 pictures, 1 in Never delay and 8 in
+  Always exact. A camera that repeats one picture is hard to see. A look that leaves the face isn't.
 - When six answers in a row are too late, or more than a third of them for longer, the camera is shown one picture
-  later, and its head is there by then. Two pictures only when one isn't enough and the longest delay allows it. One
-  picture in 15 still finds out whether the wait would do again. After 15 good ones the delay ends, and each time it
-  had to come back it stays twice as long.
-- Where no delay is allowed, the head is moved on from the last answer to the picture that is shown, and nobody waits.
+  later, and its head is there by then. More only when one isn't enough and the longest delay allows it. Always exact may
+  take three whatever that says. One picture in 6 still finds out whether the wait would do again. After 10 good ones the
+  delay ends, and each time it had to come back it stays twice as long.
+- Only when all of that isn't enough, or Lightest is chosen, is the head moved on from the last answer.
+- What hangs on a look moves with the head too, unless `sway` is on.
 - After the last look the delay stays for a minute, so looks that come and go don't move the camera each time.
+
+The preview in Streamerz's window goes the same way (`face/try_on.h`). It takes OBS's picture, waits for its answer, and
+copies it out in the same tick.
+
+A film of a person who moves the head as fast as they can (30 pictures a second at 720p, up to 32 points from one to the
+next), played as a webcam on the Iris Xe. The look against the face in the same picture:
+
+| | before | now |
+| --- | --- | --- |
+| The preview in the window | 19 to 40 ms behind, 74 to 125 px at worst, 22 to 25 pictures/s | 0.4 to 0.5 ms, 6 px, 30 pictures/s |
+| On stream | 0.7 ms, 7.3 px at worst | 0.4 ms, 5.4 px |
+| On stream, `fastest` with the card busy | 302 of 317 pictures without their own tracking, 24 px | none |
+| On stream, `automatic` on the processor only | 305 of 316, 20 px | 5 of 317, at the start |
+
+The processor's work is the same as before: 2.2 seconds for a test of 9.3, and 2.3 now.
 
 The delay is always whole pictures of OBS, so it is the same however unevenly the camera's come. The microphone waits
 exactly as long (`face/microphone.h`): a small filter keeps its last samples and gives them later. Changing the times

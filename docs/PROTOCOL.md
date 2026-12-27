@@ -187,7 +187,7 @@ collection.
 | off | source | takes all off and the filter away |
 | check | layers | validates layers without opening a camera or changing the filter |
 | preview | layers, turn, tilt, doing | a picture of these on a drawn head, never of the camera |
-| try_on | source, layers, faces, name? | open or update the local window's private camera view |
+| try_on | source, layers, faces, name?, smoothing?, sway? | open or update the local window's private camera view |
 
 Only the window uses `try_on`. With no name it opens a single view and returns its random shared memory
 `name` and `revision`. With that name and the same camera it replaces the private looks. No picture is
@@ -195,7 +195,8 @@ returned. The window opens the memory and unlinks its name on Linux before askin
 The header and two BGRA slots follow the scene view format, with a close flag at byte 32 and the two
 slots' revisions at bytes 40 and 48 (aligned 64-bit words). Writing 1 at byte 32 closes the view.
 After two seconds without a request OBS releases it even if the reader crashed. No filter is added to
-the source and the copy emits no events.
+the source and the copy emits no events. Each picture is OBS's own of that moment, with the face found in it, and is
+put in the memory within the same tick of OBS.
 
 `source` is the name of the camera in OBS. A layer:
 
@@ -221,19 +222,22 @@ the source and the copy emits no events.
 16 `wink_left`, 32 `wink_right`, 64 `kiss`, 128 `found`, 256 `lost`. `faces` and `events` stay as they are when left out.
 
 `quality` stays as it is when left out: `automatic` (the default), `lightest` (at most 10 looks per second), `fastest`
-(up to 60, and the camera is never delayed) or `glued` (up to 60, delayed when it has to be). In all but `lightest` a
-look is drawn on the picture its head was found in, when the card is quick enough ([FACE.md](FACE.md)). A source that
-draws its own pictures is shown two later in `glued`.
+(every picture, and the camera is never delayed) or `glued` (every picture, delayed by as much as it takes). In all but
+`lightest` a look is drawn on the picture its head was found in ([FACE.md](FACE.md)). `automatic` and `fastest` can only
+slip on a computer too slow for that. A source that draws its own pictures is shown two later in `glued`.
 
 `set` and `add` also take these, which stay until they are changed or the filter goes:
 
-- `maxDelayMs` (0 to 200, 50 at first): the longest the camera may be shown later. Whole pictures of OBS, two at most.
+- `maxDelayMs` (0 to 200, 70 at first): the longest the camera may be shown later. Whole pictures of OBS, three at most.
+  `glued` may take three whatever this says.
 - `smoothing` (0 to 100, 50 at first).
+- `sway` (false at first): what hangs on a look, as ears and pompoms, swings a moment behind the head.
 - `micUuid`: the id of the microphone that waits as long as the camera, or empty for none. Its settings are not changed.
 - `catchUp`: true drops the waiting pictures by itself when the camera got 0.15 seconds behind.
 
 The answer says `quality`, the `rate` it looks at, `delayMs` (how much later the camera is shown now) and `mic`: `on`,
-`off`, or `missing` when there is no such microphone or another camera has it. A look goes on without it. Once a second was counted there are
+`off`, or `missing` when there is no such microphone or another camera has it. A look goes on without it. `pictures` and `exact` count the last pictures shown with a face, and
+how many of them had it found in that very picture. Once a second was counted there are
 also `cameraFps` (different pictures shown in a second), `obsFps`, `ageMs` (how far behind they are), `ageKnown` (false when
 the camera was open before anyone counted, and only what was added since is known), `late` (pictures OBS itself was too
 late for in that second). `caughtMs` is what the last catching up dropped.
