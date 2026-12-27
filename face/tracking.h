@@ -297,7 +297,7 @@ struct Motion {
             auto expected = ahead(dt);
             auto response = 50.f / std::max(1u, smoothing);
             auto pull = [&](float cm, float turned) {
-                return 1 - std::exp(-dt * response * (14 + 80 * cm + 105 * turned));
+                return 1 - std::exp(-dt * response * (14 + 160 * cm + 210 * turned));
             };
             auto off = raw.origin - expected.origin;
             auto twist = (raw.turn * expected.turn.back()).angles();
@@ -314,7 +314,7 @@ struct Motion {
                 auto p = raw.local(next.at[i]);
                 float v[]{p.x, p.y, p.z};
                 for (int k = 0; k < 3; ++k)
-                    skin[i][k].step(v[k], dt, response, .9f * response, 2.f);
+                    skin[i][k].step(v[k], dt, response, 2.5f * response, 3.f);
             }
         }
         scores = next.scores;
@@ -386,10 +386,10 @@ struct Rate {
     {
         took = took > 0 ? took + (wall - took) * .15f : wall;
         auto fits = [&](unsigned hz, float slack) {
-            // Keep the old ceiling on small machines. Spend at most 2% of all cores on higher rates.
+            // Keep the old ceiling on small machines. Spend at most 6% of all cores on higher rates.
             if (hz > 20 && threads <= 4)
                 return false;
-            auto budget = (hz > 20 ? 20.f : 50.f) * float(std::clamp(threads, 2u, 12u));
+            auto budget = (hz > 20 ? 60.f : 50.f) * float(std::clamp(threads, 2u, 12u));
             return cpu * float(hz) < budget * slack && took * float(hz) < 700 * slack;
         };
         if (!fits(hz(), 1)) {
@@ -397,7 +397,7 @@ struct Rate {
                 --step;
             good = 0;
         } else if (step + 1 < std::size(steps) && fits(steps[step + 1], .75f)) {
-            if (++good >= 3 * hz()) {
+            if (++good >= hz()) {
                 ++step;
                 good = 0;
             }

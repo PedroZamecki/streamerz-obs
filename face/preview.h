@@ -83,7 +83,7 @@ struct Preview {
             scene.settle(layers, shown, float(n), float(n));
             auto image = (tone || pass) ? render(plain, n, n, [&] { scene.toned(picture, tone, pass, 1.5); }) : picture;
             if (image && back)
-                image = behind.draw(scene, picture, image, n, n, back, 1, 60);
+                image = behind.draw(scene, picture, image, n, n, back, 1, 1, 0);
             if (back.clear > 0) {
                 // Nothing there, as drawing programs show it.
                 std::vector<uint32_t> squares(n * n);

@@ -141,12 +141,12 @@ static int test()
     const auto before = measure("without a filter", 4);
     auto mine = std::string(R"("micUuid":")") + obs_source_get_uuid(mic) + '"';
     auto same = [&](double off, const char *what) { check(std::abs(off - before) < 5, what); };
-    check(says(ask(R"({"op":"set","layers":[{"look":"crown"}],)" + mine + "}"), "\"ready\""), "a look and the microphone");
+    check(says(ask(R"({"op":"set","maxDelayMs":50,"layers":[{"look":"crown"}],)" + mine + "}"), "\"ready\""), "a look and the microphone");
     same(measure("a look, answered in time", 4), "in step with a look");
     slow = 45;
     same(measure("a slow tracker, one picture", 5), "in step one picture later");
     check(filter()->told.delayMs == 33, "one picture later");
-    ask(R"({"op":"add","layers":[],"maxDelayMs":100})");
+    ask(R"({"op":"add","layers":[],"maxDelayMs":70})");
     slow = 60;
     same(measure("slower, two pictures", 5), "in step two pictures later");
     check(filter()->told.delayMs == 67, "two pictures later");

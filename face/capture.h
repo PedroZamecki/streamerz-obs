@@ -176,9 +176,10 @@ struct Capture {
         next = now + 900000000 / (any ? hz : std::min(hz, 10u));
         return true;
     }
-    bool poll(Worker &worker, uint64_t now)
+    // `busy`: the worker is still on the last one, so this one waits for it.
+    bool poll(Worker &worker, uint64_t now, bool busy = false)
     {
-        if (!staged)
+        if (!staged || (busy && now - staged < 250000000))
             return true;
         if (!fence.ready())
             return now - staged < 500000000;

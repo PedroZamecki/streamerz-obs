@@ -101,8 +101,8 @@ int main()
         r.sample(40, 60, 4);
     require(r.hz() == 5, "slower");
     for (int i = 0; i < 400; ++i)
-        r.sample(3.9f, 5, 8);
-    require(r.hz() == 30, "and faster again");
+        r.sample(12, 14, 12);
+    require(r.hz() == 30, "every picture of a camera of 30, on the processor alone");
     for (int i = 0; i < 400; ++i)
         r.sample(1, 2, 12);
     require(r.hz() == 60 && r.target(Quality::Lightest) == 10, "camera rate when it fits");

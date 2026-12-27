@@ -42,11 +42,13 @@ struct Wanted {
     std::vector<Layer> layers;
     unsigned faces = 1, events = 0;
     Quality quality = Quality::Automatic;
-    unsigned maxMs = 50, smoothing = 50;
-    bool repair = false;
+    unsigned maxMs = 70, smoothing = 50;
+    bool repair = false, sway = false;
 };
 struct Told {
     std::atomic<unsigned> costUs{0}, hz{0}, faces{0}, delayMs{0};
+    // Of the last pictures shown with a face, how many had it found in that very picture.
+    std::atomic<unsigned> pictures{0}, exact{0};
     std::atomic<bool> retrying{false};
 };
 
@@ -79,17 +81,22 @@ struct Filter {
     std::vector<Layer> layers;
     unsigned faces = 1, events = 0;
     Quality quality = Quality::Automatic;
-    unsigned maxMs = 50, smoothing = 50;
-    bool repair = false;
+    unsigned maxMs = 70, smoothing = 50;
+    bool repair = false, sway = false;
     std::unique_ptr<Worker> worker;
-    Result result, older;
+    // The last answers, the newest at `newest`: the picture that is shown may be older than what is known by now.
+    Result answers[4];
+    unsigned newest = 0;
     Capture capture;
     Scene scene;
     Behind behind;
     gs_texrender_t *full = nullptr, *colored = nullptr;
-    // The camera can be two pictures ahead of inference: one for the fence, one for the worker.
-    gs_texrender_t *history[2]{};
-    uint64_t stamp[2]{}, displayed = 0;
+    // The camera's last pictures, the newest first. One is kept for each picture of delay, and one more to stay on for
+    // a moment when the next has no answer yet.
+    static constexpr unsigned most = 3;
+    gs_texrender_t *history[most + 1]{};
+    uint64_t stamp[most + 1]{}, displayed = 0, shown_time = 0;
+    unsigned repeats = 0;
     uint64_t previous = 0, tickAt = 0, worn = 0;
     // The time of the picture OBS picked, plus one. 0 for a source that draws itself. OBS picks just before it draws,
     // and asking for the picture (obs_source_get_frame) would take it away from the camera.
@@ -111,7 +118,9 @@ struct Filter {
             gs_texrender_destroy(buffer);
             buffer = nullptr;
         }
-        stamp[0] = stamp[1] = displayed = 0;
+        for (auto &t : stamp)
+            t = 0;
+        displayed = 0;
         told.delayMs = 0;
         microphone.delay(0);
     }
@@ -121,6 +130,7 @@ struct Filter {
     unsigned w = 0, h = 0, active = 0;
     float light = .5f;
     uint64_t retry = 0, delay = 0, last = 0, asked_at = 0;
+    unsigned answered = 0;
     explicit Filter(obs_source_t *s) : self(s) {}
 #ifdef _WIN32
     bool watching = false, again = false;
@@ -133,7 +143,9 @@ struct Filter {
             auto f = static_cast<Filter *>(data);
             f->capture.lost();
             f->behind.lost();
-            f->stamp[0] = f->stamp[1] = f->displayed = 0;
+            for (auto &t : f->stamp)
+                t = 0;
+            f->displayed = 0;
             f->again = true;
         };
         callbacks.device_loss_rebuild = [](void *, void *) {};
@@ -155,9 +167,11 @@ struct Filter {
         if (worker)
             // Its end may take the rest of a look: that is waited for on OBS's thread for it, never here.
             obs_queue_task(OBS_TASK_DESTROY, end, worker.release(), false);
-        result = older = {};
+        for (auto &one : answers)
+            one = {};
         active = 0;
-        previous = asked_at = 0;
+        previous = asked_at = shown_time = 0;
+        answered = repeats = 0;
         shown = {};
         if (!keepDelay) {
             tickAt = 0;
@@ -200,6 +214,7 @@ struct Filter {
             quality = wanted.quality;
             maxMs = wanted.maxMs;
             smoothing = wanted.smoothing;
+            sway = wanted.sway;
             repair = wanted.repair;
             retry = delay = 0;
             told.retrying = false;
@@ -264,15 +279,26 @@ struct Filter {
         flush.restore(parent);
     }
 
-    // The answer about a picture may be newer than the one that is shown.
+    Result &result() { return answers[newest]; }
+    const Result *about(uint64_t time) const
+    {
+        for (auto &one : answers)
+            if (one.time && one.time == time)
+                return &one;
+        return nullptr;
+    }
+    // False while the worker is on a picture.
     bool read(uint64_t budget = 0)
     {
-        if (!history[0])
-            return worker->read(result, budget);
-        auto before = result;
-        bool idle = worker->read(result, budget);
-        if (result.time != before.time)
-            older = std::move(before);
+        const unsigned next = (newest + 1) % std::size(answers);
+        const auto time = answers[next].time = result().time;
+        const bool idle = worker->read(answers[next], budget);
+        if (answers[next].time != time || answers[next].failed) {
+            newest = next;
+            ++answered;
+        } else {
+            answers[next].time = 0;
+        }
         return idle;
     }
     // Waits for the answer about the picture that was just taken. False when the card failed.
@@ -282,6 +308,9 @@ struct Filter {
             auto t = clock_ns();
             return t < until ? until - t : 0;
         };
+        // The last one first: the worker takes one at a time.
+        if (!read(left()))
+            return true;
         if (auto ns = left())
             capture.fence.wait(ns);
         if (!capture.poll(*worker, clock_ns()))
@@ -308,7 +337,14 @@ struct Filter {
     unsigned move(uint64_t now, float dt)
     {
         unsigned seen = 0, count = 0;
-        auto &from = result.time > now && older.time && older.time <= now ? older : result;
+        // Its own answer, or else the last one before it.
+        auto own = about(now);
+        for (unsigned i = 0; !own && i < std::size(answers); ++i) {
+            auto &one = answers[(newest + std::size(answers) - i) % std::size(answers)];
+            if (one.time && one.time <= now)
+                own = &one;
+        }
+        auto &from = own ? *own : result();
         for (unsigned i = 0; i < limit; ++i) {
             auto &m = from.tracks[i];
             auto &f = shown[i];
@@ -332,6 +368,11 @@ struct Filter {
                 f.serial = m.serial;
                 f.last = top;
                 f.swing = f.speed = {};
+            }
+            if (!sway) {
+                f.swing = f.speed = {};
+                f.last = top;
+                continue;
             }
             // A soft spring between the head and what hangs on it.
             auto moved = (top - f.last) * (1 / f.pose.scale);
@@ -393,7 +434,15 @@ struct Filter {
         const auto tick = picture ? obs_get_video_frame_time() : now;
         const auto until = Pace::deadline(now, tick, period);
         const bool timed = picture && quality != Quality::Lightest && !layers.empty();
-        const auto cap = quality == Quality::Fastest || quality == Quality::Lightest ? 0u : Pace::allowed(period, maxMs);
+        const auto cap = quality == Quality::Fastest || quality == Quality::Lightest ? 0u
+                         : quality == Quality::Glued                                 ? most
+                                                                                     : Pace::allowed(period, maxMs, most);
+        // Every picture is looked at, unless the processor does the work and can't keep up with the camera.
+        const auto each = [&] {
+            const auto fps = period ? (1000000000 + period / 2) / period : 0;
+            return timed && (quality != Quality::Automatic || (capture.card && !capture.card->failed()) ||
+                             result().rate.hz() >= (watch.fps ? std::min<uint64_t>(watch.fps.load(), fps) : fps));
+        };
         // Nothing is drawn for a word alone, so it delays nothing.
         pace.depth = layers.empty() && !holds(now) ? 0 : std::min(pace.depth, cap);
         bool sample = false;
@@ -424,49 +473,52 @@ struct Filter {
             }
             bool idle = read();
             const bool staged = capture.staged != 0;
-            if (result.failed || !capture.poll(*worker, now)) {
+            // Held back, the last picture had a whole picture of time already. What little is missing is waited for.
+            const bool wait = timed && pace.depth && staged && idle && tick != tickAt;
+            if (wait && clock_ns() < until)
+                capture.fence.wait(until - clock_ns());
+            if (result().failed || !capture.poll(*worker, now, !idle)) {
                 fail(now);
                 return instead();
             }
-            // The card is done with the last picture: what is left takes the worker under a millisecond.
-            if (timed && pace.depth && staged && !capture.staged && capture.counted)
-                idle = read(std::min<uint64_t>(clock_ns() < until ? until - clock_ns() : 0, 1500000));
-            if (timed && pace.depth && asked_at && tick != tickAt)
-                pace.held(result.time >= asked_at, cap);
-            sample = idle && !capture.staged && at >= capture.next && at != previous && !capture.waiting();
-            if (result.time) {
+            if (wait && !capture.staged)
+                idle = read(clock_ns() < until ? capture.counted ? std::min<uint64_t>(until - clock_ns(), 1500000) : 0 : 0);
+            // Too slow for every picture: whether the last one that was looked at has its answer.
+            if (timed && pace.depth && asked_at && tick != tickAt && !each())
+                pace.held(result().time >= asked_at, cap);
+            // The worker may still be on the last picture: this one waits on the card for it.
+            sample = !capture.staged && (each() || (idle && at >= capture.next)) && at != previous && !capture.waiting();
+            if (auto &result = this->result(); result.time) {
                 retry = delay = 0;
                 told.retrying = false;
                 told.costUs = result.costUs;
-                told.hz = result.rate.target(quality, result.card, result.calm());
+                told.hz = each() ? unsigned(std::min<uint64_t>(watch.fps ? watch.fps.load() : 60, (1000000000 + period / 2) / period))
+                                 : result.rate.target(quality, result.card, result.calm());
             }
         }
-        light += ((result.light > 0 ? result.light : .5f) - light) * std::min(1.f, dt * 3);
+        light += ((result().light > 0 ? result().light : .5f) - light) * std::min(1.f, dt * 3);
         unsigned depth = !follow && !holds(now) ? 0 : picture ? pace.depth : quality == Quality::Glued ? 2 : 0;
-        bool hold = depth != 0;
-        if (!hold && displayed)
+        const bool keeps = depth != 0 || (follow && each());
+        if (!keeps && displayed)
             forget_history();
         const bool advance = picture ? tickAt != tick : now != displayed && (!displayed || dt > 0);
-        if (hold && advance) {
-            if (depth == 2) {
-                std::swap(history[0], history[1]);
-                stamp[0] = stamp[1];
+        if (keeps && advance) {
+            // The one that is no longer needed is drawn over.
+            for (unsigned i = depth; i; --i) {
+                std::swap(history[i], history[i - 1]);
+                stamp[i] = stamp[i - 1];
             }
-            std::swap(full, history[1]);
-            stamp[1] = displayed;
+            std::swap(full, history[0]);
+            stamp[0] = displayed;
             displayed = at;
         }
         tickAt = tick;
-        unsigned slot = 2 - depth;
-        hold = hold && stamp[slot] && (picture || at - stamp[slot] < 250000000);
-        uint64_t showAt = hold ? stamp[slot] : at;
         // One picture of OBS is always as long, however unevenly the camera's come. So is what the sound waits.
-        auto lag = picture ? period * depth : at - showAt;
+        auto lag = picture ? period * depth : depth && stamp[depth - 1] ? at - stamp[depth - 1] : 0;
         microphone.delay(lag);
         told.delayMs = unsigned((lag + 500000) / 1000000);
 
         gs_texture_t *image = nullptr;
-        bool wait = false;
         if (sample) {
             previous = at;
             image = render(full, w, h, [&] { plain(); });
@@ -474,31 +526,53 @@ struct Filter {
             for (auto &l : layers)
                 expressions |= l.look->expressions();
             bool gpu = capture.card && capture.card->ready();
-            auto rate = result.rate.target(quality, gpu, result.calm());
-            if (!image || !scene.ready() || !capture.take(scene, image, w, h, at, result, faces, expressions, rate, now, smoothing)) {
+            auto rate = result().rate.target(quality, gpu, result().calm());
+            if (!image || !scene.ready() || !capture.take(scene, image, w, h, at, result(), faces, expressions, rate, now, smoothing)) {
                 fail(now);
                 return instead();
             }
             asked_at = at;
-            wait = timed && pace.waits();
-            // Held back, the shown picture has its answer already: this one only tells whether the wait is still needed.
-            if (wait && !depth) {
+            // Held back, the shown picture has its answer already: this one only tells whether that is still needed.
+            if (timed && !capture.waiting() && pace.waits()) {
                 if (!answer(until)) {
                     fail(now);
                     return instead();
                 }
-                pace.waited(result.time == at, cap);
-                wait = false;
+                // The first ones are slow: the models and the card are just waking up.
+                if (answered > 15)
+                    pace.waited(result().time == at, cap);
             }
         }
+        // The picture that is due. While its answer isn't there yet, the last one that has one stays on.
+        unsigned slot = depth;
+        const auto time = [&](unsigned i) { return i ? stamp[i - 1] : at; };
+        while (slot && (!time(slot) || (!picture && at - time(slot) > 250000000)))
+            --slot;
+        if (follow && each() && result().time) {
+            const bool there = about(time(slot));
+            if (depth && advance && slot == depth && answered > 15)
+                pace.held(there, cap);
+            if (!there && (quality == Quality::Glued || !pace.late) && repeats < (quality == Quality::Glued ? 8 : cap ? 3 : 1))
+                for (unsigned i = slot + 1; i <= depth + 1 && time(i) && time(i) >= shown_time; ++i)
+                    if (about(time(i))) {
+                        slot = i;
+                        break;
+                    }
+        }
+        if (advance)
+            repeats = time(slot) == shown_time && at != shown_time ? repeats + 1 : 0;
+        const uint64_t showAt = time(slot);
+        const bool hold = slot != 0;
         auto seen = move(showAt, dt);
-        if (wait) {
-            if (!answer(until)) {
-                fail(now);
-                return instead();
+        if (follow && shown_time != showAt && (seen >> found_event & 1)) {
+            told.exact += about(showAt) != nullptr;
+            // Older ones count for less and less, so this says how it goes now.
+            if (++told.pictures == 600) {
+                told.exact = told.exact / 2;
+                told.pictures = 300;
             }
-            pace.waited(result.time == at, cap);
         }
+        shown_time = showAt;
         if (camera)
             active = seen;
         else
@@ -529,18 +603,20 @@ struct Filter {
             back = back.with(b, k);
         }
         passed = !pass ? 0 : passed ? passed : now;
-        if (!sample && !there && !tone && !pass && !depth && !back)
+        if (!sample && !there && !tone && !pass && !depth && !back) {
+            displayed = 0;
             return plain();
+        }
         if (!image)
             image = render(full, w, h, [&] { plain(); });
         if (image && layers.empty() && !events)
-            return sprite(hold ? gs_texrender_get_texture(history[slot]) : image, w, h);
+            return sprite(hold ? gs_texrender_get_texture(history[slot - 1]) : image, w, h);
         if (!image || !scene.ready()) {
             fail(now);
             return instead();
         }
         if (hold)
-            image = gs_texrender_get_texture(history[slot]);
+            image = gs_texrender_get_texture(history[slot - 1]);
         auto raw = image;
         if (tone || pass) {
             image = render(colored, w, h, [&] { scene.toned(raw, tone, pass, double(now - passed) * 1e-9); });
@@ -550,8 +626,7 @@ struct Filter {
             }
         }
         if (back) {
-            image = behind.draw(scene, raw, image, w, h, back, now,
-                                quality == Quality::Lightest ? 15 : quality == Quality::Automatic ? 30 : 60);
+            image = behind.draw(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0);
             if (!image) {
                 fail(now);
                 return;
@@ -699,7 +774,7 @@ struct Request {
     std::string op, key, mic;
     bool sync = false, created = false, gone = false;
     std::vector<Layer> layers;
-    int faces = 0, events = -1, quality = -1, repair = -1;
+    int faces = 0, events = -1, quality = -1, repair = -1, sway = -1;
     long long maxMs = -1, smoothing = -1;
     obs_data_t *out;
 };
@@ -752,6 +827,8 @@ static void control(void *data, calldata_t *params)
             f.wanted.maxMs = unsigned(request->maxMs);
         if (request->smoothing >= 0)
             f.wanted.smoothing = unsigned(request->smoothing);
+        if (request->sway >= 0)
+            f.wanted.sway = request->sway;
         if (request->repair >= 0)
             f.wanted.repair = request->repair;
         // A microphone that is gone takes no look off: the answer says so.
@@ -777,6 +854,8 @@ static void control(void *data, calldata_t *params)
     obs_data_set_string(request->out, "quality", qualities[unsigned(f.wanted.quality)]);
     obs_data_set_int(request->out, "delayMs", f.told.delayMs);
     obs_data_set_int(request->out, "faces", f.told.faces);
+    obs_data_set_int(request->out, "pictures", f.told.pictures);
+    obs_data_set_int(request->out, "exact", f.told.exact);
     obs_data_set_string(request->out, "mic", f.microphone.state());
     if (f.watch.known) {
         obs_data_set_int(request->out, "cameraFps", f.watch.fps);
@@ -846,7 +925,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     long long faces, events;
     if (!number(in, "faces", 0, 0, limit, faces) || !number(in, "events", -1, -1, events_all, events))
         return refuse("invalid", "a number is out of bounds");
-    if (write && ((obs_data_has_user_value(in, "maxDelayMs") && !number(in, "maxDelayMs", -1, 0, 200, call.maxMs)) ||
+    if ((write || trying) && ((obs_data_has_user_value(in, "maxDelayMs") && !number(in, "maxDelayMs", -1, 0, 200, call.maxMs)) ||
                   (obs_data_has_user_value(in, "smoothing") && !number(in, "smoothing", -1, 0, 100, call.smoothing))))
         return refuse("invalid", "a tracking setting is out of bounds");
     if (write && obs_data_has_user_value(in, "quality")) {
@@ -858,6 +937,8 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     }
     if (write && obs_data_has_user_value(in, "catchUp"))
         call.repair = obs_data_get_bool(in, "catchUp");
+    if ((write || trying) && obs_data_has_user_value(in, "sway"))
+        call.sway = obs_data_get_bool(in, "sway");
     call.faces = int(faces);
     call.events = int(events);
     if (write || preview || trying || checking) {

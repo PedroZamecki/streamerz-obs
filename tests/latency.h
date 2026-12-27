@@ -77,7 +77,11 @@ static void draw(void *, gs_effect_t *)
         unsigned displayed = delay ? prior[delay > 1500 / fps ? 0 : 1] : i;
         prior[0] = prior[1];
         prior[1] = i;
-        i = displayed;
+        // Of a camera's pictures the filter says which one it shows: it may let the last one stay.
+        if (!input)
+            i = displayed;
+        else if (f->shown_time)
+            i = unsigned(double(f->shown_time - 1 - f->moved_by - start) * input / 1e9 + .5) % samples.size();
     }
     if (!f || !f->shown[0].serial) {
         missed += current > fps;
@@ -88,8 +92,8 @@ static void draw(void *, gs_effect_t *)
     if (current <= fps)
         return;
     ++measured;
-    updates += previous != f->result.time;
-    previous = f->result.time;
+    updates += previous != f->result().time;
+    previous = f->result().time;
     Point nose = shown.pose.at(shown.on[1]);
     unsigned hz = input ? input : fps;
     if (i < hz / 2 && i > hz / 6) {
