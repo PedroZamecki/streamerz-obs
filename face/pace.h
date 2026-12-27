@@ -6,31 +6,33 @@
 namespace face
 {
 // How a head and its picture are brought together. While the answer comes in the picture's own time, it is waited
-// for and nothing is delayed. When it keeps coming too late, the camera is shown one picture later, or two, as far as
-// that is allowed. Otherwise nobody waits, and the head is moved on from the last answer.
+// for and nothing is delayed. When it keeps coming too late, the camera is shown one picture later, or more, as far as
+// that is allowed. Where it isn't, nobody waits, and the head is moved on from the last answer.
 struct Pace {
-    unsigned depth = 0, misses = 0, good = 0, turn = 0, need = 15;
+    unsigned depth = 0, misses = 0, good = 0, turn = 0, need = 10;
     bool late = false;
 
-    // The wait has one limit, whatever is waited for: 10 ms, a third of a picture, or 60% of OBS's own time for it.
+    // What waits for an answer ends by 60% of OBS's own time for a picture: 20 ms of 33, or 10 of 17. The rest is for
+    // all else that OBS draws in it.
     static uint64_t deadline(uint64_t began, uint64_t tick, uint64_t period)
     {
-        return std::min(began + std::min<uint64_t>(10000000, period / 3), tick + period * 3 / 5);
+        return std::min(began + period / 2, tick + period * 3 / 5);
     }
-    static unsigned allowed(uint64_t period, unsigned ms)
+    static unsigned allowed(uint64_t period, unsigned ms, unsigned most = 3)
     {
         // A picture of 33.3 ms fits in 33.
-        return period ? unsigned(std::min<uint64_t>(2, (ms + 1) * 1000000ull / period)) : 0;
+        return period ? unsigned(std::min<uint64_t>(most, (ms + 1) * 1000000ull / period)) : 0;
     }
-    // Whether to wait for this picture's answer. Once it was too late, only one in 15 finds out if that is over.
-    bool waits() { return !(depth || late) || ++turn % 15 == 0; }
+    // Whether to wait for this picture's answer. Once they came too late, only some find out if that is over.
+    bool waits() { return !(depth || late) || ++turn % 6 == 0; }
     void waited(bool there, unsigned cap)
     {
         if (depth || late) {
             good = there ? good + 1 : 0;
-            // Each time it comes back too early it stays away twice as long, so the delay doesn't go to and fro.
-            if (good >= need) {
-                auto next = std::min(need * 2, 240u);
+            // Each time a delay ends too early the next one stays twice as long, so the camera doesn't go to and fro.
+            // Nobody sees the end of a wait that delayed nothing.
+            if (good >= (late ? 5 : need)) {
+                auto next = late ? need : std::min(need * 2, 320u);
                 *this = {};
                 need = next;
             }
@@ -39,11 +41,17 @@ struct Pace {
             late = !depth;
         }
     }
-    // Held back: whether the answer was there when its picture was shown.
+    // Held back: whether the answer was there when its picture was shown. With no more delay to give, the computer is
+    // too slow for this until most are in time again.
     void held(bool there, unsigned cap)
     {
-        if (missed(there))
-            depth = std::max(depth, std::min(depth + 1, cap));
+        if (missed(there)) {
+            if ((late = depth >= cap))
+                misses = 12;
+            else
+                ++depth;
+        } else if (!misses)
+            late = false;
     }
 
   private:

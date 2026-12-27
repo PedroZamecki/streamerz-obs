@@ -11,8 +11,10 @@ static void checks()
     constexpr uint64_t period = 33333333;
     using face::Pace;
     check(Pace::allowed(period, 50) == 1 && Pace::allowed(period, 33) == 1 && !Pace::allowed(period, 25) &&
-              Pace::allowed(period, 67) == 2 && Pace::allowed(period, 200) == 2,
+              Pace::allowed(period, 70) == 2 && Pace::allowed(period, 200) == 3 && Pace::allowed(period / 2, 70) == 3,
           "as many pictures as fit in the longest delay");
+    check(Pace::deadline(1000, 0, period) < period * 3 / 5 && Pace::deadline(period / 2, 0, period) == period * 3 / 5,
+          "OBS keeps time for the rest of its picture");
     Pace p;
     for (int i = 0; i < 300; ++i) {
         check(p.waits() && !p.depth, "one late answer in three delays nothing");
@@ -20,7 +22,7 @@ static void checks()
     }
     for (int i = 0; i < 6; ++i)
         p.waited(false, 2);
-    check(p.depth == 1, "six late ones in a row hold the camera back by one picture");
+    check(p.depth == 1 && !p.late, "six late ones in a row hold the camera back by one picture");
     auto recover = [&] {
         unsigned pictures = 0;
         for (; p.depth || p.late; ++pictures) {
@@ -31,10 +33,10 @@ static void checks()
         return pictures;
     };
     auto first = recover();
-    check(first >= 200 && first <= 240, "back to no delay some seconds after it fits again");
+    check(first >= 50 && first <= 70, "back to no delay two seconds after it fits again");
     for (int i = 0; i < 12; ++i)
         p.waited(false, 2);
-    check(recover() >= 2 * first - 15, "and later the next time");
+    check(recover() >= 2 * first - 6, "and later the next time");
     p = {};
     for (int i = 0; i < 6; ++i)
         p.waited(false, 0);
@@ -44,16 +46,20 @@ static void checks()
             ++waits;
             p.waited(false, 0);
         }
-    check(!p.depth && waits == 10, "never delayed: a computer that is too slow hardly waits");
+    check(p.late && !p.depth && waits == 25, "never delayed: a computer that is too slow hardly waits");
+    check(recover() <= 30, "and it is exact again within a second");
     p = {};
     for (int i = 0; i < 6; ++i)
         p.waited(false, 2);
     for (int i = 0; i < 6; ++i)
         p.held(false, 2);
-    check(p.depth == 2, "two pictures only when one isn't enough");
+    check(p.depth == 2 && !p.late, "two pictures only when one isn't enough");
     for (int i = 0; i < 100; ++i)
         p.held(false, 2);
-    check(p.depth == 2, "and never three");
+    check(p.depth == 2 && p.late, "no more than allowed, and then it is too slow");
+    for (int i = 0; i < 12; ++i)
+        p.held(true, 2);
+    check(!p.late, "until most are in time again");
 
     constexpr uint64_t second = face::Watch::second;
     face::Watch watch;
