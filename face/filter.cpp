@@ -691,15 +691,13 @@ bool obs_module_load()
     info.output_flags = OBS_SOURCE_VIDEO;
     info.get_properties = face::properties;
     info.save = face::save_filter;
-    info.load = [](void *data, obs_data_t *settings) {
-        if (obs_data_has_user_value(settings, "layers"))
-            face::change(*static_cast<face::Filter *>(data), "restore", settings);
-    };
     info.get_name = [](void *) -> const char * { return face::title; };
-    info.create = [](obs_data_t *, obs_source_t *s) -> void * {
+    info.create = [](obs_data_t *settings, obs_source_t *s) -> void * {
         auto f = new face::Filter(s);
         proc_handler_add(obs_source_get_proc_handler(s), "void face_control(ptr request)", face::control, f);
         face::shortcuts(*f);
+        if (obs_data_has_user_value(settings, "layers"))
+            face::change(*f, "restore", settings);
         return f;
     };
     info.filter_video = [](void *data, obs_source_frame *frame) {
