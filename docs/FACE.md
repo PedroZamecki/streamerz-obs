@@ -136,7 +136,7 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `face-test long` | memory after thousands of pictures |
 | `face-test latency 30 automatic 24` | how far a look is from the face, on a camera of 24 pictures a second and an OBS of 30 |
 | `face-test clip drawn '{"op":"set","layers":[{"look":"cat"}]}'` | a moving head fed in as a webcam: every picture has its own tracking. With `try_on`, what the window's preview shows |
-| `face-test sync` | the sound against the picture while the camera is held back, and that nothing clicks |
+| `face-test sync` | the sound against the picture while the camera is held back, that nothing clicks, and that taking a look off never meets a picture being drawn |
 | `face-test cameras` | ten minutes of a camera with hiccups, buffered or not, with and without the filter |
 | `face-test cameras hiccup` | staying behind, seeing it, and catching up by hand and by itself |
 
@@ -266,8 +266,8 @@ says which one that is. It is only read there: `obs_source_get_frame` would take
 - When an answer is late anyway, the last picture that has one stays on: up to 3 pictures, 1 in Never delay and 8 in
   Always exact. A camera that repeats one picture is hard to see. A look that leaves the face isn't.
 - When six answers in a row are too late, or more than a third of them for longer, the camera is shown one picture
-  later, and its head is there by then. More only when one isn't enough and the longest delay allows it. Always exact may
-  take three whatever that says. One picture in 6 still finds out whether the wait would do again. After 10 good ones the
+  later, and its head is there by then. One more when about one in ten is still late: the sound waits as long, so it
+  costs nothing but a stutter less. The longest delay is the limit, and three pictures in Always exact. One picture in 6 still finds out whether the wait would do again. After 10 good ones the
   delay ends, and each time it had to come back it stays twice as long.
 - Only when all of that isn't enough, or Lightest is chosen, is the head moved on from the last answer.
 - What hangs on a look moves with the head too, unless `sway` is on.
@@ -322,6 +322,35 @@ The test also sends a pulse through both channels across 1024-sample blocks. At 
 it must come out exactly 1600 samples later for one picture, 3200 for two and at once when the delay ends.
 The mixer buffer is fixed for this comparison. Run `face-test sync dynamic` to include OBS growing its own buffer.
 One extra block there shifts the output by 21.3 ms. Streamerz leaves the mixer settings alone.
+
+### In a recording of a whole OBS
+
+Streamerz's `dev/face-sync.py FOLDER` answers it as a viewer would see it. A real OBS, with its own webcam and microphone
+sources on Linux, records a drawn head whose mouth opens and whose corner flashes at each whole second, while the
+microphone beeps. Streamerz puts the look on and off meanwhile. The recording is then taken apart: when each flash is
+seen and each beep heard, on the microphone's track and on the game's. The pretend webcam stands in for libv4l2
+(`tests/webcam.cpp`), and the sound server, the display and the profile are the test's own. On Windows a plugin gives
+both (`tests/drawn-camera.cpp`).
+
+On Linux with an i7-1355U and Iris Xe, about 50 beeps in each recording:
+
+| Tracking on | OBS | Camera | Camera held back | The voice waited | The voice from the lips |
+| --- | --- | --- | --- | --- | --- |
+| the card | 30 a second | 30 and 24 | 0 | 0.00 ms | 0.00 ms |
+| the card | 60 | 30 | 0 | 0.00 ms | 0.00 ms |
+| the processor | 30 | 30 | 0 | 0.00 ms | 0.00 ms |
+| the processor, OBS drawn by it too | 60 | 30 | 50 ms | 50.00 ms | 0.00 ms |
+
+That is with no look, in Automatic, in Always exact, and after taking it off; nothing clicked. While a delay begins or
+ends, for one or two seconds, a single picture may be one step (17 or 33 ms) late. When a computer has nothing left at all
+OBS drops pictures by itself, and then its own sound leaves the picture for good, with no filter on: 116 ms in one run.
+
+With `--shake` it changes the filter hundreds of times in 50 seconds, at any moment. That found a crash of OBS: libobs
+forgets a filter's camera the moment it is taken off, also while the filter draws. A request now takes it off between two
+pictures, and `face-test sync` does it a hundred times.
+
+A webcam's own delay (many are 30 to 100 ms late) can't be seen from here. OBS's **Sync Offset** of the microphone is
+the setting for that, and the filter adds to it.
 
 ## A camera that gets slow
 
