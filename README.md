@@ -20,7 +20,7 @@ It needs a 64-bit OBS 32 or 33 on Windows or Linux.
 ## Install
 
 Streamerz downloads, checks and installs it for you: **Settings > Add-ons**. It asks first, keeps a copy
-of what it replaces and never closes OBS.
+of what it replaces and never closes OBS. Leave OBS open during installation and restart it when you are ready to use the new version.
 
 By hand, with OBS closed, put the file of the [latest release](../../releases/latest) in:
 
