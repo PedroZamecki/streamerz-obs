@@ -247,7 +247,7 @@ static int hiccup()
     os_sleep_ms(300);
     obs_enter_graphics();
     auto f = filter();
-    check(f && !f->picture && !f->asked_at && !f->told.delayMs, "no tracking or delay until the next picture");
+    check(f && !f->picture && f->asked_at && !f->told.delayMs, "a look on the picture that is there, and no delay for it");
     obs_leave_graphics();
     ask(R"({"op":"off"})");
     std::thread producer(stream);

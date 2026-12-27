@@ -98,15 +98,15 @@ struct Filter {
     uint64_t stamp[most + 1]{}, displayed = 0, shown_time = 0;
     unsigned repeats = 0;
     uint64_t previous = 0, tickAt = 0, worn = 0;
-    // The time of the picture OBS picked, plus one. 0 for a source that draws itself. OBS picks just before it draws,
-    // and asking for the picture (obs_source_get_frame) would take it away from the camera.
+    // The time of the picture OBS picked, plus one. 0 for a source that draws itself, and until a camera's next one.
+    // OBS picks just before it draws, and asking for the picture (obs_source_get_frame) would take it from the camera.
     uint64_t picture = 0, seen_at = 0, moved_by = 0;
     Pace pace;
     // The same on a clock that never goes back, also when the camera is opened again.
     uint64_t moment(uint64_t now)
     {
         if (!picture)
-            return now;
+            return seen_at = now;
         if (picture < seen_at)
             moved_by += seen_at - picture + obs_get_frame_interval_ns();
         seen_at = picture;
@@ -497,7 +497,8 @@ struct Filter {
             }
         }
         light += ((result().light > 0 ? result().light : .5f) - light) * std::min(1.f, dt * 3);
-        unsigned depth = !follow && !holds(now) ? 0 : picture ? pace.depth : quality == Quality::Glued ? 2 : 0;
+        const bool itself = !picture && !(obs_source_get_output_flags(parent) & OBS_SOURCE_ASYNC);
+        unsigned depth = !follow && !holds(now) ? 0 : picture ? pace.depth : itself && quality == Quality::Glued ? 2 : 0;
         const bool keeps = depth != 0 || (follow && each());
         if (!keeps && displayed)
             forget_history();
