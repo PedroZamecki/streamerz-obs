@@ -1,0 +1,7 @@
+{
+  "id": "brass",
+  "group": "glasses",
+  "model": "brass.glb",
+  "on": "eyes",
+  "fit": true
+}

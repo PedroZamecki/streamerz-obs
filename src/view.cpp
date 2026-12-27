@@ -45,7 +45,8 @@ struct View {
     gs_texrender_t *drawn = nullptr;
     gs_stagesurf_t *stage = nullptr;
     bool staged = false, showing = false;
-    uint64_t asked = 0;
+    // The picture asked for last, and the frame of OBS's it was drawn in.
+    uint64_t asked = 0, frame = 0;
     // The last time a picture was asked for, and whether Streamerz closed the view.
     std::atomic<uint64_t> alive{0};
     std::atomic<bool> closed{false};
@@ -55,7 +56,7 @@ struct View {
 };
 
 std::mutex lock;
-std::vector<std::shared_ptr<View>> views;
+std::vector<std::unique_ptr<View>> views;
 std::atomic<size_t> open_views{0};
 bool hooked = false;
 
@@ -100,9 +101,7 @@ bool render_shown(obs_source_t *scene)
 {
 #if LIBOBS_API_MAJOR_VER >= 31
     if (obs_canvas_t *canvas = showing(scene)) {
-        obs_canvas_t *main = obs_get_main_canvas();
-        canvas == main ? obs_render_main_texture_src_color_only() : obs_render_canvas_texture_src_color_only(canvas);
-        obs_canvas_release(main);
+        obs_render_canvas_texture_src_color_only(canvas);
         obs_canvas_release(canvas);
         return true;
     }
@@ -188,7 +187,6 @@ void copy(View &view)
     uint32_t line = 0;
     view.staged = false;
     if (view.textures.drawn[0]) {
-        // A frame went by since it was drawn, so the card is done with it.
         view.header().seq.fetch_add(1, std::memory_order_release);
         return;
     }
@@ -214,12 +212,12 @@ void release(View &view, obs_source_t *scene)
     view.staged = false;
 }
 
-// After OBS drew its own frame, on its graphics thread.
+// After OBS drew its own frame, on its graphics thread. A frame has one call for each canvas.
 void rendered(void *)
 {
     if (!open_views.load(std::memory_order_relaxed))
         return;
-    const uint64_t now = os_gettime_ns();
+    const uint64_t now = os_gettime_ns(), frame = obs_get_video_frame_time();
     // A request being answered holds the lock for a moment: this frame is then left out, never waited for.
     std::unique_lock held(lock, std::try_to_lock);
     if (!held)
@@ -233,15 +231,24 @@ void rendered(void *)
             views.erase(views.begin() + static_cast<long>(i));
             open_views = views.size();
         } else {
-            // One frame draws, the next one copies: the card is never waited for.
+            // One frame draws, the next one copies: the card is never waited for. A texture isn't read here, so
+            // its turn comes as soon as its drawing was sent to the card.
             const uint64_t want = view.header().want.load(std::memory_order_acquire);
-            if (view.staged)
+            const bool later = view.frame != frame;
+            if (view.staged && (later || view.textures.drawn[0])) {
+                // In the same frame nothing has sent the drawing yet, and Streamerz would see the picture before.
+                if (!later)
+                    gs_flush();
                 copy(view);
+            }
             if (want != view.asked) {
-                view.asked = want;
-                view.alive = now;
-                show(view, scene, true);
-                draw(view, scene);
+                if (later) {
+                    view.asked = want;
+                    view.frame = frame;
+                    view.alive = now;
+                    show(view, scene, true);
+                    draw(view, scene);
+                }
             } else if (quiet > IDLE) {
                 show(view, scene, false);
             }
@@ -265,7 +272,7 @@ void view_open(obs_data_t *in, obs_data_t *out, void *)
         state = "no_scene";
     } else {
         const double k = std::min(1.0, static_cast<double>(edge) / std::max(width, height));
-        auto view = std::make_shared<View>();
+        auto view = std::make_unique<View>();
         view->width = std::max(8u, static_cast<uint32_t>(width * k + .5));
         view->height = std::max(8u, static_cast<uint32_t>(height * k + .5));
         // A reader that names a socket takes textures, when both sides can.
@@ -301,20 +308,20 @@ void view_open(obs_data_t *in, obs_data_t *out, void *)
             if (views.size() >= MAX_VIEWS) {
                 state = "busy";
             } else {
-                views.push_back(view);
-                open_views = views.size();
-                if (!hooked)
-                    obs_add_main_rendered_callback(rendered, nullptr);
-                hooked = true;
                 state = "ready";
                 obs_data_set_string(out, "name", view->memory->name.c_str());
                 obs_data_set_int(out, "width", view->width);
                 obs_data_set_int(out, "height", view->height);
                 obs_data_set_int(out, "stride", stride);
+                views.push_back(std::move(view));
+                open_views = views.size();
+                if (!hooked)
+                    obs_add_main_rendered_callback(rendered, nullptr);
+                hooked = true;
             }
         }
         // Not kept: its textures go now.
-        if (strcmp(state, "ready") != 0) {
+        if (view) {
             obs_enter_graphics();
             streamerz::textures_free(view->textures);
             obs_leave_graphics();

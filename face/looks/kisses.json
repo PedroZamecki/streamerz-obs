@@ -1,0 +1,5 @@
+{"id": "kisses", "group": "magic", "magic": [
+  {"what": "kiss", "from": "mouth", "when": "kiss", "rate": 5, "size": 3.4, "speed": 12, "spread": 60, "life": 1.8, "fall": -5, "colors": ["#e8204f", "#ff4d77"], "dye": true}
+], "paint": [
+  {"on": "lips", "color": "#d81e48", "strength": 0.8, "soft": 0.18, "dye": true}
+]}

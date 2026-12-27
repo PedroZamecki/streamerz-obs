@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Everything the face filters draw. Colours leave here already multiplied by how much they cover.
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform texture2d tint;
+uniform texture2d cover;
+uniform texture2d room;
+uniform float4 turn0;  // head to picture: right, up, to the camera, in pixels. The fourth is the place, and which way is near.
+uniform float4 turn1;
+uniform float4 turn2;
+uniform float4 rotation;
+uniform float4 anchor; // the point of the canonical head it hangs on, and its size
+uniform float4 place;  // where that point is on this head, and an angle
+uniform float4 swing;  // how far what sways is left behind, and pixels in a centimetre
+uniform float4 texel;  // one step to the right and one down, in the picture
+uniform float4 redRow;
+uniform float4 greenRow;
+uniform float4 blueRow;
+uniform float4 waveRow;
+uniform float4 gainRow;
+uniform float4 tone;   // gray, warm, contrast, bright
+uniform float4 dye;
+uniform float4 behind; // clear, blur, dim, gray
+uniform float light;
+uniform float strength;
+uniform float time;
+uniform float edge;
+uniform float2 size;   // of the picture. Nothing is drawn outside of it, whatever is beside it in the scene.
+
+sampler_state smooth_clamp { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+sampler_state smooth_border { Filter = Linear; AddressU = Border; AddressV = Border; BorderColor = 00000000; };
+
+struct Flat { float4 pos : POSITION; float4 color : COLOR; float4 uv : TEXCOORD0; };
+struct Solid { float4 pos : POSITION; float3 normal : NORMAL; float4 color : COLOR; float4 uv : TEXCOORD0; };
+
+struct Placed { float4 pos : POSITION; float4 color : COLOR; float4 uv : TEXCOORD0; float2 at : TEXCOORD1; };
+
+Placed flat_vertex(Flat v)
+{
+    Placed o;
+    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    o.color = v.color;
+    o.uv = v.uv;
+    o.at = v.pos.xy / size;
+    return o;
+}
+float within(float2 at) { return step(0.0, at.x) * step(at.x, 1.0) * step(0.0, at.y) * step(at.y, 1.0); }
+
+float4 plain_pixel(Placed v) : TARGET { return image.Sample(smooth_clamp, v.uv.xy) * within(v.at); }
+
+// A small copy where each point is the mean of what it stands for.
+float4 cut_pixel(Placed v) : TARGET
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; ++i) {
+        float a = (float(i) - 1.5) * 0.25;
+        for (int j = 0; j < 4; ++j) {
+            float b = (float(j) - 1.5) * 0.25;
+            sum += image.SampleLevel(smooth_clamp, v.uv.xy + texel.xy * a + texel.zw * b, 0.0).rgb;
+        }
+    }
+    return float4(sum / 16.0, 1.0);
+}
+
+float gray(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+
+float4 graded(Placed v)
+{
+    float4 c = image.Sample(smooth_clamp, v.uv.xy);
+    float3 rgb = c.rgb;
+    rgb = lerp(rgb, float3(1.0, 1.0, 1.0) * gray(rgb), tone.x);
+    rgb *= float3(1.0 + 0.14 * tone.y, 1.0 + 0.02 * tone.y, 1.0 - 0.18 * tone.y);
+    rgb = saturate(rgb * (1.0 + 0.35 * tone.w));
+    rgb = lerp(rgb, rgb * rgb * (3.0 - 2.0 * rgb), tone.z);
+    float2 d = v.uv.xy - float2(0.5, 0.5);
+    rgb *= 1.0 - edge * smoothstep(0.12, 0.55, dot(d, d) * 1.4);
+    return float4(rgb, c.a);
+}
+
+// The room without the people in it: how much of a point is left is in alpha.
+float4 emptied_pixel(Placed v) : TARGET
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; ++i)
+        sum += image.SampleLevel(smooth_clamp, v.uv.xy + float2((float(i % 2) - 0.5) * texel.x, (float(i / 2) - 0.5) * texel.w), 0.0).rgb;
+    float left = 1.0 - smoothstep(0.05, 0.5, cover.SampleLevel(smooth_clamp, v.uv.xy, 0.0).x);
+    return float4(sum * 0.25 * left, left);
+}
+float4 blurred_pixel(Placed v) : TARGET
+{
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int i = -10; i <= 10; ++i) {
+        float t = float(i) / 10.0;
+        float w = exp(-3.0 * t * t);
+        sum += image.SampleLevel(smooth_clamp, v.uv.xy + texel.xy * t, 0.0) * w;
+        total += w;
+    }
+    return sum / total;
+}
+
+// How much of a point is a person. The model sees a small picture, so near an edge a point goes with those around it
+// that have its colour.
+float person(float2 uv, float3 c)
+{
+    float2 step_ = texel.xy;
+    float a = cover.SampleLevel(smooth_clamp, uv + step_ * float2(-1.0, -1.0), 0.0).x;
+    float b = cover.SampleLevel(smooth_clamp, uv + step_ * float2(1.0, -1.0), 0.0).x;
+    float d = cover.SampleLevel(smooth_clamp, uv + step_ * float2(-1.0, 1.0), 0.0).x;
+    float e = cover.SampleLevel(smooth_clamp, uv + step_ * float2(1.0, 1.0), 0.0).x;
+    float most = max(max(a, b), max(d, e));
+    float least = min(min(a, b), min(d, e));
+    if (most - least < 0.02)
+        return least;
+    float2 at = uv / step_ - float2(0.5, 0.5);
+    float2 from = floor(at);
+    float sum = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        float2 k = from + float2(float(i % 4) - 1.0, float(i / 4) - 1.0);
+        float2 p = (k + float2(0.5, 0.5)) * step_;
+        float2 far = k - at;
+        float3 off = tint.SampleLevel(smooth_clamp, p, 0.0).rgb - c;
+        float w = exp(-0.6 * dot(far, far) - 40.0 * dot(off, off)) + 0.00001;
+        sum += cover.SampleLevel(smooth_clamp, p, 0.0).x * w;
+        total += w;
+    }
+    return sum / total;
+}
+
+float4 behind_pixel(Placed v) : TARGET
+{
+    float4 c = image.Sample(smooth_clamp, v.uv.xy);
+    // Tighter where nothing is left behind: what stays of the room would show there.
+    float a = smoothstep(0.35 + 0.15 * behind.x, 0.8 + 0.1 * behind.x, person(v.uv.xy, c.rgb));
+    float4 soft = room.Sample(smooth_clamp, v.uv.xy);
+    float3 back = lerp(c.rgb, soft.rgb / max(soft.a, 0.001), saturate(behind.y * 8.0) * step(0.001, soft.a));
+    back = lerp(back, float3(1.0, 1.0, 1.0) * gray(back), behind.w) * (1.0 - behind.z);
+    float4 result = lerp(float4(back * c.a, c.a) * (1.0 - behind.x), c, a);
+    return result;
+}
+
+float4 tone_pixel(Placed v) : TARGET { return graded(v); }
+
+float4 custom_pixel(Placed v) : TARGET
+{
+    float4 c = graded(v);
+    float4 p = float4(c.rgb, 1.0);
+    float2 d = v.uv.xy - float2(0.5, 0.5);
+    float a = sin(dot(waveRow, float4(v.uv.xy, 0.0, 1.0)));
+    float3 rgb = float3(dot(redRow, p), dot(greenRow, p), dot(blueRow, p));
+    rgb += gainRow.xyz * a + gainRow.w * dot(d, d);
+    return float4(lerp(c.rgb, saturate(rgb), strength), c.a);
+}
+
+// Skin made even, keeping its edges: a point far in colour from the middle counts for little.
+float4 soften_pixel(Placed v) : TARGET
+{
+    float mask = tint.Sample(smooth_border, v.uv.xy).a * v.color.a * strength * within(v.at);
+    float3 mid = image.Sample(smooth_clamp, v.uv.zw).rgb;
+    float3 sum = mid;
+    float total = 1.0;
+    for (int i = 0; i < 16; ++i) {
+        float a = 2.39996 * float(i);
+        float r = sqrt((float(i) + 0.5) / 16.0);
+        float2 d = float2(cos(a), sin(a)) * r;
+        float3 c = image.SampleLevel(smooth_clamp, v.uv.zw + float2(d.x * texel.x, d.y * texel.w), 0.0).rgb;
+        float3 off = c - mid;
+        float w = exp(-dot(off, off) * 90.0);
+        sum += c * w;
+        total += w;
+    }
+    float3 even = sum / total;
+    // A little of the grain of the skin stays, so that it doesn't look like plastic.
+    even += (mid - even) * 0.18;
+    return float4(even * mask, mask);
+}
+
+// What multiplies the skin.
+float4 tint_pixel(Placed v) : TARGET
+{
+    float4 c = tint.Sample(smooth_border, v.uv.xy);
+    return float4(lerp(float3(1.0, 1.0, 1.0), c.rgb, c.a * v.color.a * strength * within(v.at)), 1.0);
+}
+
+// What covers the skin, lit as the skin under it is.
+float4 cover_pixel(Placed v) : TARGET
+{
+    float4 c = cover.Sample(smooth_border, v.uv.xy);
+    float a = c.a * v.color.a * strength * within(v.at);
+    float lit = gray(image.Sample(smooth_clamp, v.uv.zw).rgb) / max(light, 0.05);
+    float3 rgb = c.rgb * clamp(lit, 0.45, 1.35) * clamp(light * 1.5, 0.25, 1.05);
+    return float4(saturate(rgb) * a, a);
+}
+
+float4 head(float3 p)
+{
+    float3 r = float3(dot(turn0.xyz, p), dot(turn1.xyz, p), dot(turn2.xyz, p));
+    // Seen from about 60 cm, as a camera on a screen does; the skin of the face keeps its size.
+    float near = 56.0 / max(60.0 - r.z / swing.w, 20.0);
+    // Larger is closer, in Direct3D too: OBS turns the depth around by itself there.
+    return float4(turn0.w + r.x * near, turn1.w - r.y * near, r.z / swing.w, 1.0);
+}
+
+float3 orient(float3 p)
+{
+    float3 d = 2.0 * cross(rotation.xyz, p);
+    return p + rotation.w * d + cross(rotation.xyz, d);
+}
+
+Solid solid_vertex(Solid v)
+{
+    Solid o;
+    float c = cos(place.w);
+    float s = sin(place.w);
+    float3 p = orient(v.pos.xyz - anchor.xyz) * anchor.w;
+    p = float3(c * p.x - s * p.y, s * p.x + c * p.y, p.z) + place.xyz + swing.xyz * v.uv.w;
+    float3 axis = orient(v.normal);
+    float3 n = float3(c * axis.x - s * axis.y, s * axis.x + c * axis.y, axis.z);
+    o.pos = mul(head(p), ViewProj);
+    o.normal = float3(dot(turn0.xyz, n), dot(turn1.xyz, n), dot(turn2.xyz, n)) / swing.w;
+    o.color = v.color;
+    o.uv = v.uv;
+    return o;
+}
+
+float window(float2 p, float2 at, float2 size, float soft)
+{
+    float2 d = abs(p - at) - size;
+    return (1.0 - smoothstep(-soft, soft, d.x)) * (1.0 - smoothstep(-soft, soft, d.y));
+}
+
+// A room to be mirrored in what shines: a bright ceiling, a large window and a small lamp.
+float3 room(float3 d)
+{
+    float up = smoothstep(-0.7, 0.9, d.y);
+    float3 c = lerp(float3(0.10, 0.10, 0.13), float3(0.72, 0.78, 0.88), up);
+    if (d.z > -0.2) {
+        c += float3(1.7, 1.65, 1.6) * window(d.xy, float2(-0.42, 0.50), float2(0.20, 0.17), 0.05);
+        c += float3(0.6, 0.6, 0.65) * window(d.xy, float2(0.62, 0.30), float2(0.05, 0.30), 0.05);
+    }
+    return c;
+}
+
+float4 solid_pixel(Solid v) : TARGET
+{
+    float3 n = normalize(v.normal);
+    if (n.z < 0.0)
+        n = -n;
+    float3 lamp = float3(-0.40, 0.52, 0.755);
+    float shine = max(v.uv.x, 0.0);
+    float fuzz = max(-v.uv.x, 0.0);
+    float metal = v.uv.y;
+    float glow = v.uv.z;
+    float3 base = v.color.rgb;
+    float day = clamp(light * 1.7, 0.30, 1.10);
+    float wrap = saturate((dot(n, lamp) + 0.35) / 1.35);
+    float3 lit = base * (float3(0.36, 0.37, 0.42) * (0.8 + 0.2 * n.y) + float3(0.78, 0.75, 0.70) * wrap);
+    float3 r = float3(2.0 * n.z * n.x, 2.0 * n.z * n.y, 2.0 * n.z * n.z - 1.0);
+    float rim = pow(1.0 - n.z, 4.0);
+    float3 mirror = room(r);
+    lit = lerp(lit, base * mirror * 1.25, metal * 0.85);
+    lit += mirror * shine * (0.05 + 0.5 * rim) * (1.0 - metal);
+    lit += float3(1.0, 1.0, 1.0) * shine * pow(saturate(dot(r, lamp)), 60.0) * 0.6;
+    // Fur and felt catch the light at their edge.
+    lit += base * fuzz * pow(1.0 - n.z, 1.6) * 0.75;
+    float3 rgb = lerp(lit * day, base * (1.0 + 0.5 * glow), glow);
+    float a = v.color.a;
+    // Glass keeps its reflections however clear it is.
+    float show = saturate(a + (1.0 - a) * shine * (0.35 * rim + 0.55 * window(r.xy, float2(-0.42, 0.50), float2(0.20, 0.17), 0.05)));
+    return float4(saturate(rgb) * show * strength, show * strength);
+}
+
+float4 picture_pixel(Solid v) : TARGET
+{
+    float4 c = tint.Sample(smooth_clamp, v.uv.xy) * dye;
+    return c * strength;
+}
+
+float inside(float d, float soft) { return 1.0 - smoothstep(-soft, soft, d); }
+
+float heart(float2 p)
+{
+    p = float2(abs(p.x), p.y * 0.5 + 0.55) * float2(0.62, 1.0);
+    float d;
+    if (p.y + p.x > 1.0)
+        d = length(p - float2(0.25, 0.75)) - 0.35355;
+    else {
+        float2 q = p - float2(0.0, 1.0);
+        float m = 0.5 * max(p.x + p.y, 0.0);
+        float2 k = p - float2(m, m);
+        d = sqrt(min(dot(q, q), dot(k, k))) * sign(p.x - p.y);
+    }
+    return d;
+}
+
+// What each effect looks like, on a square from -1 to 1. The kinds are in look.h.
+float4 shape_pixel(Placed v) : TARGET
+{
+    float2 p = v.uv.xy;
+    float kind = v.uv.z;
+    float age = v.uv.w;
+    float soft = clamp(length(float2(ddx(p.x), ddy(p.x))), 0.004, 0.25);
+    float r = length(p);
+    float turned = atan2(p.y, p.x);
+    float3 rgb = v.color.rgb;
+    float a = 0.0;
+    float add = 0.0;
+    if (kind < 0.5) {
+        a = inside(heart(p * 1.02), soft);
+        rgb *= 0.86 + 0.24 * saturate(p.y + 0.4);
+        rgb = lerp(rgb, float3(1.0, 1.0, 1.0), 0.65 * inside(length((p - float2(-0.42, 0.40)) * float2(1.0, 1.5)) - 0.15, 0.09));
+    } else if (kind < 1.5) {
+        float w = cos(5.0 * (turned - 1.5708)) * 0.5 + 0.5;
+        a = inside(r - lerp(0.46, 0.92, w * w * 0.75 + w * 0.25), soft * 1.6);
+        rgb *= 0.88 + 0.2 * saturate(p.y + 0.5);
+    } else if (kind < 2.5) {
+        float d = sqrt(abs(p.x)) + sqrt(abs(p.y));
+        a = saturate((1.0 - d) * 3.2) + 0.55 * exp(-r * r * 14.0);
+        a = saturate(a) * (1.0 - smoothstep(0.8, 1.0, r));
+        rgb = lerp(rgb, float3(1.0, 1.0, 1.0), exp(-r * r * 22.0));
+        add = 0.6;
+    } else if (kind < 3.5) {
+        float rim = smoothstep(0.55, 0.92, r) * inside(r - 0.94, soft);
+        float3 film = 0.5 + 0.5 * cos(float3(0.0, 2.1, 4.2) + turned * 1.5 + r * 5.0 + age * 3.0);
+        rgb = lerp(rgb, film, 0.45);
+        a = 0.06 * inside(r - 0.94, soft) + 0.62 * rim;
+        float spot = inside(length((p - float2(-0.42, 0.46)) * float2(1.0, 1.6)) - 0.13, 0.08);
+        rgb = lerp(rgb, float3(1.0, 1.0, 1.0), spot);
+        a = max(a, spot * 0.95);
+    } else if (kind < 4.5) {
+        float k = 1.0472;
+        float b = abs(turned - k * floor(turned / k + 0.5));
+        float2 q = float2(cos(b), sin(b)) * r;
+        float d = max(q.y - 0.055, q.x - 0.9);
+        float2 arm = q - float2(0.55, 0.0);
+        d = min(d, max(abs(arm.y - arm.x * 0.9) - 0.05, max(arm.x - 0.24, -arm.x)));
+        a = inside(d, soft * 1.5) * 0.95;
+    } else if (kind < 5.5) {
+        float2 q = float2(p.x, p.y + 0.25);
+        float w = q.y > 0.0 ? lerp(0.62, 0.0, pow(saturate(q.y / 1.2), 0.8)) : sqrt(max(0.62 * 0.62 - q.y * q.y, 0.0));
+        a = inside(abs(q.x) - w, soft * 1.5) * step(-0.62, q.y) * 0.85;
+        rgb = lerp(rgb, float3(1.0, 1.0, 1.0), 0.8 * inside(length((q - float2(-0.22, -0.12)) * float2(1.6, 1.0)) - 0.14, 0.08) + 0.25 * saturate(-q.y));
+    } else if (kind < 6.5) {
+        float flip = cos(age * 9.0 + v.color.g * 6.0);
+        a = inside(max(abs(p.x) - 0.42, abs(p.y) / max(abs(flip), 0.08) - 0.8), soft * 2.0);
+        rgb *= 0.75 + 0.35 * abs(flip);
+    } else if (kind < 7.5) {
+        float d = length((p - float2(-0.28, -0.58)) * float2(1.0, 1.35)) - 0.30;
+        d = min(d, max(abs(p.x + 0.02) - 0.055, max(-0.58 - p.y, p.y - 0.80)));
+        float2 q = p - float2(0.0, 0.62);
+        d = min(d, max(max(-q.x, q.x - 0.45), abs(q.y + q.x * 0.9) - 0.13));
+        a = inside(d, soft);
+    } else if (kind < 8.5) {
+        float petal = abs(cos(2.5 * turned));
+        a = inside(r - (0.45 + 0.47 * petal), soft * 1.5);
+        rgb *= 0.80 + 0.28 * r;
+        float heartOf = inside(r - 0.27, soft * 1.5);
+        rgb = lerp(rgb, float3(1.0, 0.80, 0.27), heartOf);
+    } else {
+        float top = 0.42 * (1.0 - p.x * p.x) * (1.0 - 0.42 * exp(-p.x * p.x * 28.0));
+        float low = -0.52 * sqrt(max(1.0 - p.x * p.x, 0.0)) * (0.85 + 0.15 * (1.0 - abs(p.x)));
+        a = inside(max(p.y - top, low - p.y), soft * 1.5) * step(abs(p.x), 1.0);
+        float gap = abs(p.y - 0.03 * cos(p.x * 7.0));
+        rgb *= 0.55 + 0.45 * smoothstep(0.0, 0.07, gap);
+        rgb = lerp(rgb, float3(1.0, 1.0, 1.0), 0.45 * inside(length((p - float2(0.05, -0.24)) * float2(0.8, 3.0)) - 0.2, 0.12));
+    }
+    a *= v.color.a * within(v.at);
+    return float4(rgb * a, a * (1.0 - add));
+}
+
+float3 band(float x)
+{
+    float3 c = float3(0.96, 0.24, 0.34);
+    c = lerp(c, float3(1.0, 0.56, 0.22), smoothstep(0.90, 1.0, x));
+    c = lerp(c, float3(1.0, 0.86, 0.30), smoothstep(1.90, 2.0, x));
+    c = lerp(c, float3(0.32, 0.82, 0.46), smoothstep(2.90, 3.0, x));
+    c = lerp(c, float3(0.24, 0.66, 0.96), smoothstep(3.90, 4.0, x));
+    c = lerp(c, float3(0.58, 0.40, 0.94), smoothstep(4.90, 5.0, x));
+    return c;
+}
+
+// Along: from the mouth (0) to the end (1). Across: from 0 to 1.
+float4 rainbow_pixel(Placed v) : TARGET
+{
+    float x = v.uv.x + 0.02 * sin(v.uv.y * 9.0 - time * 7.0);
+    float y = v.uv.y;
+    float soft = clamp(length(float2(ddx(v.uv.x), ddy(v.uv.x))) * 1.5, 0.002, 0.1);
+    float a = smoothstep(0.0, soft, x) * (1.0 - smoothstep(1.0 - soft, 1.0, x));
+    float3 c = band(x * 6.0);
+    // Round like water, with light running down it.
+    float full = 1.0 - pow(abs(x * 2.0 - 1.0), 3.0);
+    c *= 0.72 + 0.36 * full;
+    float run = sin(x * 40.0 + sin(y * 6.0) * 2.0) * sin(y * 22.0 - time * 16.0 + x * 9.0);
+    c += float3(1.0, 1.0, 1.0) * 0.16 * smoothstep(0.55, 1.0, run);
+    c += float3(1.0, 1.0, 1.0) * 0.20 * exp(-pow((x - 0.30) * 9.0, 2.0));
+    c *= 0.45 + 0.55 * smoothstep(0.0, 0.16, y);
+    float torn = 0.10 * sin(x * 17.0 + time * 5.0) + 0.06 * sin(x * 31.0 - time * 8.0);
+    a *= 1.0 - smoothstep(v.uv.w - 0.10 + torn, v.uv.w + torn, y);
+    a *= strength * within(v.at);
+    return float4(saturate(c) * a, a);
+}
+
+float hash(float2 p)
+{
+    float3 q = frac(float3(p.x, p.y, p.x) * 0.1031);
+    q += float3(1.0, 1.0, 1.0) * dot(q, q.yzx + float3(33.33, 33.33, 33.33));
+    return frac((q.x + q.y) * q.z);
+}
+float grain(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
+}
+float clouds(float2 p) { return grain(p) * 0.55 + grain(p * 2.1 + 7.3) * 0.30 + grain(p * 4.3 + 3.1) * 0.15; }
+
+float4 fire_pixel(Placed v) : TARGET
+{
+    float x = v.uv.x * 2.0 - 1.0;
+    float y = v.uv.y / max(v.uv.w, 0.05);
+    float2 q = float2(x * (0.7 + 1.5 * y), y * 3.2 - time * 4.6);
+    float n = clouds(q * 1.7 + float2(clouds(q * 1.3) * 1.2, 0.0));
+    // Thin at the mouth, full in the middle, licking apart at the end.
+    float body = 1.0 - abs(x) * lerp(1.05, 1.18, y);
+    float heat = body * 1.35 + (n - 0.5) * (0.55 + 1.5 * y) - pow(y, 1.7) * 1.05;
+    float a = smoothstep(0.04, 0.26, heat);
+    float3 c = lerp(float3(0.80, 0.10, 0.03), float3(1.0, 0.42, 0.06), smoothstep(0.12, 0.40, heat));
+    c = lerp(c, float3(1.0, 0.80, 0.25), smoothstep(0.38, 0.72, heat));
+    c = lerp(c, float3(1.0, 0.97, 0.80), smoothstep(0.75, 1.12, heat));
+    a *= strength * within(v.at);
+    // It gives light: it covers less than it shines.
+    return float4(c * a, a * 0.72);
+}
+
+technique Plain { pass { vertex_shader = flat_vertex(v); pixel_shader = plain_pixel(v); } }
+technique Cut { pass { vertex_shader = flat_vertex(v); pixel_shader = cut_pixel(v); } }
+technique Custom { pass { vertex_shader = flat_vertex(v); pixel_shader = custom_pixel(v); } }
+technique Tone { pass { vertex_shader = flat_vertex(v); pixel_shader = tone_pixel(v); } }
+technique Emptied { pass { vertex_shader = flat_vertex(v); pixel_shader = emptied_pixel(v); } }
+technique Blurred { pass { vertex_shader = flat_vertex(v); pixel_shader = blurred_pixel(v); } }
+technique Behind { pass { vertex_shader = flat_vertex(v); pixel_shader = behind_pixel(v); } }
+technique Soften { pass { vertex_shader = flat_vertex(v); pixel_shader = soften_pixel(v); } }
+technique Tint { pass { vertex_shader = flat_vertex(v); pixel_shader = tint_pixel(v); } }
+technique Cover { pass { vertex_shader = flat_vertex(v); pixel_shader = cover_pixel(v); } }
+technique Solid { pass { vertex_shader = solid_vertex(v); pixel_shader = solid_pixel(v); } }
+technique Picture { pass { vertex_shader = solid_vertex(v); pixel_shader = picture_pixel(v); } }
+technique Shape { pass { vertex_shader = flat_vertex(v); pixel_shader = shape_pixel(v); } }
+technique Rainbow { pass { vertex_shader = flat_vertex(v); pixel_shader = rainbow_pixel(v); } }
+technique Fire { pass { vertex_shader = flat_vertex(v); pixel_shader = fire_pixel(v); } }

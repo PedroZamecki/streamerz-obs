@@ -1,0 +1,7 @@
+{"id": "alien", "group": "shape", "bends": [
+  {"at": "forehead", "reach": [11, 9], "size": 1.35},
+  {"at": "jaw", "reach": [5, 6.5], "move": [-1.7, 0.4], "mirror": true},
+  {"at": "eye", "reach": [3.6, 3], "size": 1.5, "mirror": true},
+  {"at": "mouth", "reach": [4, 3], "size": 0.7},
+  {"at": "nose", "reach": [2.6, 3], "size": 0.7}
+]}

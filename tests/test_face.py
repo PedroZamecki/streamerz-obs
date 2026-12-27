@@ -1,0 +1,77 @@
+"""What the camera filter may never do, read from its source."""
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CODE = [p for p in (ROOT/'face').iterdir() if p.suffix in ('.h', '.cpp')]
+
+
+class Face(unittest.TestCase):
+    def test_nothing_is_saved_or_sent(self):
+        for source in CODE:
+            text = source.read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'(#include.*(tests/|stage\.h)|struct Script)', source.name)
+            self.assertNotRegex(text, r'(#include.*head\.h|fixture::)', source.name)
+            # The mannequin is for previews only.
+            if source.name not in ('dummy.h', 'preview.h'):
+                self.assertNotRegex(text, r'(#include.*dummy\.h|drawn::)', source.name)
+            if source.name == 'assets.h':
+                self.assertEqual(text.count('#include <fstream>'), 1)
+                self.assertIn('std::ifstream in(file, std::ios::binary)', text)
+                text = text.replace('#include <fstream>', '')
+            self.assertNotRegex(text, r'\b(fopen|fwrite|fstream|ofstream|CreateFile\w*|WriteFile|send|sendto|connect|socket|'
+                                      r'WinHttp\w*|curl\w*|obs_data_save\w*|obs_source_update|obs_source_save|os_quick_write\w*)\b', source.name)
+
+    def test_only_the_camera_and_a_word_leave_the_filter(self):
+        text = ''.join((ROOT/'face'/name).read_text(encoding='utf-8') for name in ('filter.cpp', 'requests.h'))
+        self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
+                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'ageMs', 'ageKnown', 'cameraFps', 'cameraTiming', 'caughtMs', 'late', 'mic', 'obsFps', 'faces', 'pictures', 'exact', 'size', 'rgb'})
+        # The one picture in an answer is of the mannequin: what makes it can't reach a source of OBS, and an
+        # answer with it is given before any camera is looked for.
+        shot = (ROOT/'face/preview.h').read_text(encoding='utf-8')
+        self.assertNotRegex(shot, r'\b(obs_source\w*|obs_get_\w+|obs_filter\w*|capture|Capture|Filter|Worker)\b')
+        ask = text[text.index('static void request('):]
+        self.assertEqual(text.count('"rgb"'), 1)
+        self.assertLess(ask.index('"rgb"'), ask.index('obs_get_source_by_name'))
+        self.assertIn('base64(rgb)', ask)
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'group', 'art'})
+        self.assertIn('fire &= events', text)
+
+    def test_no_one_is_recognised(self):
+        kept = (ROOT/'scripts/face_model.py').read_text(encoding='utf-8')
+        self.assertEqual(set(re.findall(r"'(face_\w+?)(?:\.tflite)?'", kept)), {'face_detector', 'face_landmarks_detector', 'face_blendshapes'})
+        for source in CODE:
+            self.assertNotRegex(source.read_text(encoding='utf-8').lower(), r'\b(identity|identify|embedding|gender|ethnic\w*|years old)\b')
+
+    def test_the_ordinary_plugin_knows_nothing_of_it(self):
+        for source in (ROOT/'src').glob('*.cpp'):
+            self.assertNotRegex(source.read_text(encoding='utf-8'), r'(#include.*face/|streamerz[-_]face|face::)')
+
+    def test_windows_can_find_what_it_uses_of_obs(self):
+        listed = {line.split()[0] for line in (ROOT/'src/obs.def').read_text(encoding='utf-8').splitlines() if line.strip()}
+        # Made in the headers of OBS, or by the module itself.
+        inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set'
+        used = set().union(*(re.findall(r'\b((?:os|gs|obs|audio_output|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
+        self.assertEqual([name for name in sorted(used - listed) if not re.fullmatch(inline, name)], [])
+
+    def test_every_look_is_its_file(self):
+        names = {p.stem for p in (ROOT/'face/looks').glob('*.json')}
+        self.assertGreaterEqual(len(names), 12)
+        for path in (ROOT/'face/looks').glob('*.json'):
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['id'], path.stem)
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, '-P', ROOT/'scripts/face_looks.py', folder], check=True)
+            made = (Path(folder)/'looks.h').read_text(encoding='utf-8')
+            self.assertEqual(set(re.findall(r'^\{"(\w+)"', made, re.M)), names)
+            art = (Path(folder)/'art.h').read_text(encoding='utf-8')
+            for name in ('lynx.png', 'brass.glb'):
+                self.assertIn(f'{{"{name}", ', art)
+            # MSVC refuses longer texts.
+            for text in re.findall(r'R"look\((.*?)\)look"', made+(Path(folder)/'effect.h').read_text(encoding='utf-8'), re.S):
+                self.assertLess(len(text), 16000)

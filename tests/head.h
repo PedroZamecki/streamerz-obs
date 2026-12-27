@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A drawn head, no real person: the canonical face mesh with a skull, hair, ears, neck and shoulders of its own.
+// Each of its points is known exactly, for any turn, size, expression, skin and light.
+#pragma once
+#include "dummy.h"
+#include <thread>
+
+namespace fixture
+{
+using namespace drawn;
+
+inline float grain(unsigned x, unsigned y, unsigned seed)
+{
+    unsigned n = x * 374761393u + y * 668265263u + seed * 2147483647u;
+    n = (n ^ (n >> 13)) * 1274126177u;
+    return float((n ^ (n >> 16)) & 65535) / 65535;
+}
+
+struct Head : Posed {
+    unsigned skin = 0xe8b08e, hair = 0x3a2621, eyes = 0x4c7a66, shirt = 0x2f8f83;
+    float light = 1, noise = 0, side = -.35f;
+    bool glasses = false, hand = false, beard = false;
+    bool dummy = false; // the mannequin of the previews in its place
+    int blur = 0;
+    unsigned seed = 1;
+
+    Dummy mannequin() const
+    {
+        Dummy d;
+        static_cast<Posed &>(d) = *this;
+        return d;
+    }
+    face::Face truth(unsigned w, unsigned h) const
+    {
+        if (dummy)
+            return mannequin().truth(w, h);
+        face::Face f;
+        f.serial = 1;
+        auto p = pose(w, h);
+        for (unsigned i = 0; i < face::points; ++i)
+            f.at[i] = p.at(i < face::mesh_points ? moved(i) : eye(i));
+        f.scores = scores();
+        return f;
+    }
+
+    using Loop = std::vector<unsigned>;
+    static bool inside(const Loop &loop, float x, float y)
+    {
+        bool in = false;
+        for (size_t i = 0, j = loop.size() - 1; i < loop.size(); j = i++) {
+            auto a = canonical(loop[i]), b = canonical(loop[j]);
+            if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x)
+                in = !in;
+        }
+        return in;
+    }
+    static float away(const Loop &loop, float x, float y, bool closed = true)
+    {
+        float best = 1e9f;
+        for (size_t i = closed ? 0 : 1; i < loop.size(); ++i) {
+            auto a = canonical(loop[i ? i - 1 : loop.size() - 1]), b = canonical(loop[i]);
+            float dx = b.x - a.x, dy = b.y - a.y, n = dx * dx + dy * dy;
+            float t = n > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / n, 0.f, 1.f) : 0;
+            best = std::min(best, std::hypot(x - a.x - dx * t, y - a.y - dy * t));
+        }
+        return best;
+    }
+
+    // The colour of the face at a place on the canonical head, and how much it shines.
+    Rgb paint(Point p, float &gloss) const
+    {
+        static const Loop outer{61,  146, 91,  181, 84,  17,  314, 405, 321, 375,
+                                291, 409, 270, 269, 267, 0,   37,  39,  40,  185},
+            inner{78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191},
+            eye{362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398},
+            brow{276, 283, 282, 295, 285, 336, 296, 334, 293, 300};
+        auto base = Rgb::hex(skin);
+        float a = std::abs(p.x);
+        Rgb c = base;
+        gloss = .16f;
+        c = mix(c, c * Rgb{1.02f, .80f, .78f}, .55f * bell(a - 4.6f, p.y + .4f, 1.9f, 1.5f) + .35f * bell(p.x, p.y, 1.3f, 1));
+        c = c * (1 - .20f * bell(a - 3.1f, p.y - 3.9f, 1.9f, .5f) - .12f * bell(a - 3.2f, p.y - 1.4f, 1.6f, .5f));
+        if (beard)
+            c = mix(c, Rgb::hex(hair), .75f * step(-2.2f, -4.2f, p.y + .06f * a * a * (a > 3 ? -1 : 0)) *
+                                           (1 - .8f * bell(p.x, p.y + 4.5f, 2.2f, .9f)));
+        // Sides of the nose, nostrils and the line from the nose to the mouth.
+        c = c * (1 - .55f * bell(a - .72f, p.y + 1.72f, .42f, .20f));
+        c = c * (1 - .16f * bell(a - 1.75f, p.y + 1.1f, .22f, .6f));
+        if (inside(brow, a, p.y))
+            c = mix(c, Rgb::hex(hair), .85f * step(0, .16f, away(brow, a, p.y)));
+        if (inside(outer, p.x, p.y)) {
+            if (inside(inner, p.x, p.y)) {
+                gloss = .1f;
+                // The jaw opens this thin strip: teeth above, dark below.
+                float up = p.y - (canonical(14).y + .1f * a * a * .1f);
+                return up > .30f && open + smile > .2f ? Rgb{.93f, .91f, .87f} : Rgb{.23f, .05f, .06f};
+            }
+            float d = std::min(away(outer, p.x, p.y), .3f) / .3f;
+            c = mix(c, base * Rgb{.93f, .55f, .55f}, .35f + .6f * d);
+            c = c * (1 - .35f * step(.12f, 0, away(inner, p.x, p.y)));
+            gloss = .45f;
+        }
+        float shut = p.x < 0 ? right : left;
+        if (inside(eye, a, p.y) && shut < .8f) {
+            auto i = iris(1);
+            float r = std::hypot(a - i.x, p.y - i.y), edge = away(eye, a, p.y);
+            c = Rgb{.95f, .94f, .93f} * (.72f + .28f * step(0, .22f, edge));
+            c = mix(Rgb::hex(eyes) * (.65f + 1.1f * r), c, step(.55f, .61f, r));
+            c = mix(Rgb{.03f, .03f, .04f}, c, step(.22f, .27f, r));
+            if (std::hypot(p.x - (p.x < 0 ? -1.f : 1.f) * i.x + .18f, p.y - i.y - .2f) < .11f)
+                c = {1, 1, 1};
+            gloss = .9f;
+        }
+        // Lashes on the upper lid, a softer line on the lower one, and the fold above.
+        static const Loop lash{362, 398, 384, 385, 386, 387, 388, 466, 263};
+        if (a > 1.4f && a < 5 && p.y > 1.4f && p.y < 4)
+            c = mix(c, Rgb{.12f, .07f, .07f}, .9f * step(.13f, .05f, away(lash, a, p.y, false)));
+        return c;
+    }
+
+    // Pictures are red, green, blue and full alpha, a byte each. `fine` samples each way for a smooth edge.
+    std::vector<uint32_t> pixels(unsigned w, unsigned h, unsigned fine = 1) const
+    {
+        if (dummy)
+            return mannequin().pixels(w, h);
+        const unsigned W = w * fine, H = h * fine;
+        std::vector<Rgb> colour(size_t(W) * H);
+        std::vector<float> depth(colour.size(), -1e9f);
+        auto place = pose(W, H);
+        std::vector<Point> at(face::mesh_points), normal(face::mesh_points);
+        for (unsigned i = 0; i < face::mesh_points; ++i)
+            at[i] = moved(i);
+        for (unsigned t = 0; t < face::mesh_triangles; ++t) {
+            auto k = face::mesh_indices + t * 3;
+            auto n = (at[k[1]] - at[k[0]]).cross(at[k[2]] - at[k[0]]);
+            for (int j = 0; j < 3; ++j)
+                normal[k[j]] = normal[k[j]] + n;
+        }
+        for (auto &n : normal)
+            n = n * (1 / std::max(n.length(), 1e-6f));
+        const Point lamp = Point{side, .45f, .82f} * (1 / Point{side, .45f, .82f}.length());
+        auto shade = [&](Rgb c, Point n, float gloss) {
+            float d = n.dot(lamp), wrap = std::max(0.f, (d + .45f) / 1.45f);
+            Point half = lamp + Point{0, 0, 1};
+            float spec = std::pow(std::max(0.f, n.dot(half * (1 / half.length()))), 38.f) * gloss;
+            Rgb lit = c * (Rgb{.33f, .34f, .40f} * (.75f + .25f * n.y) + Rgb{.88f, .83f, .78f} * wrap);
+            // Light through the skin at the edge of the shadow.
+            lit = lit + c * Rgb{.13f, .03f, .02f} * std::exp(-d * d * 14);
+            return lit + Rgb{1, .97f, .93f} * spec;
+        };
+        // The room.
+        thread_local std::vector<Rgb> room;
+        thread_local unsigned roomW;
+        const bool kept = roomW == W && room.size() == colour.size();
+        for (unsigned y = 0; y < H && !kept; ++y)
+            for (unsigned x = 0; x < W; ++x) {
+                float u = float(x) / W, v = float(y) / H;
+                auto c = mix(Rgb::hex(0x59607c), Rgb::hex(0x2b2f42), .5f * v + .5f * u);
+                c = c + Rgb{.16f, .13f, .1f} * bell(u - .2f, v - .2f, .25f, .3f);
+                if (std::abs(u - .84f) < .07f && std::abs(v - .3f) < .16f)
+                    c = Rgb::hex(0x6d5f86) * (.8f + .3f * v);
+                if (v > .82f && u > .7f)
+                    c = Rgb::hex(0x4a3b34);
+                colour[size_t(y) * W + x] = c;
+            }
+        if (kept) {
+            colour = room;
+        } else {
+            room = colour;
+            roomW = W;
+        }
+        // Rounded parts: a ray straight into the picture meets an ellipsoid, on the head or on the body.
+        auto ellipsoid = [&](const face::Pose &on, Point c, Point r, auto &&keep) {
+            auto back = on.turn.back();
+            Point ray = back * Point{0, 0, 1};
+            auto m = on.at(c);
+            float reach = std::max({r.x, r.y, r.z}) * on.scale;
+            Point d{ray.x / r.x, ray.y / r.y, ray.z / r.z};
+            float aa = d.dot(d);
+            for (int y = std::max(0, int(m.y - reach)); y < std::min(int(H), int(m.y + reach) + 1); ++y)
+                for (int x = std::max(0, int(m.x - reach)); x < std::min(int(W), int(m.x + reach) + 1); ++x) {
+                    auto o = back * (Point{float(x) + .5f - on.origin.x, on.origin.y - float(y) - .5f, 0} * (1 / on.scale));
+                    Point p{(o.x - c.x) / r.x, (o.y - c.y) / r.y, (o.z - c.z) / r.z};
+                    float b = p.dot(d), k = b * b - aa * (p.dot(p) - 1);
+                    if (k < 0)
+                        continue;
+                    float t = (-b + std::sqrt(k)) / aa, z = t * on.scale + on.origin.z;
+                    auto &old = depth[size_t(y) * W + x];
+                    if (z <= old)
+                        continue;
+                    auto hit = o + ray * t;
+                    Point n{(hit.x - c.x) / (r.x * r.x), (hit.y - c.y) / (r.y * r.y), (hit.z - c.z) / (r.z * r.z)};
+                    n = on.turn * (n * (1 / n.length()));
+                    Rgb out;
+                    if (keep(hit, n, out)) {
+                        old = z;
+                        colour[size_t(y) * W + x] = out;
+                    }
+                }
+        };
+        auto body = place;
+        body.turn = {};
+        auto skull = Rgb::hex(skin);
+        auto plain = [&](Rgb c, float gloss) {
+            return [&, c, gloss](Point, Point n, Rgb &out) {
+                out = shade(c, n, gloss);
+                return true;
+            };
+        };
+        ellipsoid(body, {0, -22.f, -7}, {20, 8.5f, 8}, plain(Rgb::hex(shirt), 0));
+        ellipsoid(body, {0, -11, -6}, {5.1f, 10, 4.6f}, plain(skull * .80f, .05f));
+        ellipsoid(place, {0, .6f, -4.6f}, {7.6f, 9.2f, 7.8f}, plain(skull, .1f));
+        for (float s : {-1.f, 1.f})
+            ellipsoid(place, {s * 8.0f, .4f, -4}, {.95f, 2.9f, 1.9f}, plain(skull * .93f, .1f));
+        ellipsoid(place, {0, 3.0f, -3.5f}, {8.7f, 10.0f, 9.9f}, [&](Point p, Point n, Rgb &out) {
+            // Down to the ears at the sides, and a parting over the forehead.
+            float line = 8.3f - .06f * p.x * p.x + .35f * std::sin(p.x * .9f + .6f);
+            if (p.z > -4.2f && p.y < line)
+                return false;
+            if (p.y < -4)
+                return false;
+            float strand = std::sin(p.x * 3.1f + std::sin(p.z * .5f) * 1.5f) * std::sin(p.x * 7.7f + p.y * .6f);
+            out = shade(Rgb::hex(hair) * (1 + .10f * strand), n, .22f + .1f * strand);
+            return true;
+        });
+        for (unsigned t = 0; t < face::mesh_triangles; ++t) {
+            auto k = face::mesh_indices + t * 3;
+            Point p[3];
+            for (int j = 0; j < 3; ++j)
+                p[j] = place.at(at[k[j]]);
+            float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
+            // Down is down in a picture, so the front goes the other way round.
+            if (area >= -1e-4f)
+                continue;
+            int x0 = std::max(0, int(std::min({p[0].x, p[1].x, p[2].x}))),
+                x1 = std::min(int(W) - 1, int(std::max({p[0].x, p[1].x, p[2].x})) + 1),
+                y0 = std::max(0, int(std::min({p[0].y, p[1].y, p[2].y}))),
+                y1 = std::min(int(H) - 1, int(std::max({p[0].y, p[1].y, p[2].y})) + 1);
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    float px = float(x) + .5f, py = float(y) + .5f, b[3];
+                    for (int j = 0; j < 3; ++j) {
+                        auto &u = p[(j + 1) % 3], &v = p[(j + 2) % 3];
+                        b[j] = ((u.x - px) * (v.y - py) - (u.y - py) * (v.x - px)) / area;
+                    }
+                    if (b[0] < 0 || b[1] < 0 || b[2] < 0)
+                        continue;
+                    float z = b[0] * p[0].z + b[1] * p[1].z + b[2] * p[2].z;
+                    auto &old = depth[size_t(y) * W + x];
+                    if (z <= old)
+                        continue;
+                    old = z;
+                    Point skinAt, n;
+                    for (int j = 0; j < 3; ++j) {
+                        skinAt = skinAt + canonical(k[j]) * b[j];
+                        n = n + normal[k[j]] * b[j];
+                    }
+                    n = place.turn * (n * (1 / n.length()));
+                    float gloss;
+                    auto c = paint(skinAt, gloss);
+                    auto out = shade(c, n, gloss);
+                    // The hair throws a soft shadow on the forehead.
+                    out = out * (1 - .35f * step(5.6f, 7.4f, skinAt.y + .05f * skinAt.x * skinAt.x));
+                    colour[size_t(y) * W + x] = out;
+                }
+        }
+        auto dots = [&](Point c, float r, float squash, Rgb out, float hole) {
+            auto m = place.at(c);
+            float R = r * place.scale;
+            for (int y = std::max(0, int(m.y - R)); y < std::min(int(H), int(m.y + R) + 1); ++y)
+                for (int x = std::max(0, int(m.x - R)); x < std::min(int(W), int(m.x + R) + 1); ++x) {
+                    auto q = place.turn.back() * Point{float(x) - m.x, m.y - float(y), 0} * (1 / place.scale);
+                    float d = std::hypot(q.x, q.y / squash) / r;
+                    if (d < 1 && d > hole)
+                        colour[size_t(y) * W + x] = out;
+                }
+        };
+        if (glasses)
+            for (float s : {-1.f, 1.f})
+                dots({s * 3.3f, 2.5f, 6}, 2.75f, .86f, Rgb{.09f, .08f, .10f}, .86f);
+        if (hand)
+            // Four fingers and a palm over the lower half of the face.
+            for (int i = 0; i < 5; ++i)
+                ellipsoid(body, i ? Point{-5.2f + 1.9f * float(i), -3.6f + .3f * float(i % 3), 11} : Point{2, -9, 10.5f},
+                          i ? Point{.95f, 4.6f, 1} : Point{5, 4, 1.4f}, plain(skull * .92f, .1f));
+        // Down to the asked size, then what a camera adds: a soft lens, little light and grain.
+        std::vector<Rgb> lesser(size_t(w) * h);
+        for (unsigned y = 0; y < H; ++y)
+            for (unsigned x = 0; x < W; ++x) {
+                auto &out = lesser[size_t(y / fine) * w + x / fine];
+                out = out + colour[size_t(y) * W + x] * (1.f / float(fine * fine));
+            }
+        for (int pass = 0; pass < (blur ? 2 : 0); ++pass) {
+            auto from = lesser;
+            int reach = blur, dx = pass ? 0 : 1, dy = pass ? 1 : 0;
+            for (int y = 0; y < int(h); ++y)
+                for (int x = 0; x < int(w); ++x) {
+                    Rgb sum;
+                    for (int d = -reach; d <= reach; ++d)
+                        sum = sum + from[size_t(std::clamp(y + d * dy, 0, int(h) - 1)) * w +
+                                         size_t(std::clamp(x + d * dx, 0, int(w) - 1))];
+                    lesser[size_t(y) * w + x] = sum * (1.f / float(2 * reach + 1));
+                }
+        }
+        std::vector<uint32_t> out(lesser.size());
+        for (size_t i = 0; i < out.size(); ++i) {
+            auto c = lesser[i] * light;
+            float g = noise ? (grain(unsigned(i % w), unsigned(i / w), seed) + grain(unsigned(i % w), unsigned(i / w), seed + 77) - 1) * noise : 0;
+            auto byte = [&](float v) { return unsigned(std::clamp(v + g, 0.f, 1.f) * 255 + .5f); };
+            out[i] = 0xff000000u | byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16;
+        }
+        return out;
+    }
+};
+
+// A film of heads, drawn a few at a time on several threads.
+class Film
+{
+    std::vector<std::vector<uint32_t>> ready;
+    std::vector<Head> heads;
+    unsigned w, h, first = 0;
+
+  public:
+    Film(std::vector<Head> all, unsigned width, unsigned height) : heads(std::move(all)), w(width), h(height) {}
+    const std::vector<uint32_t> &at(unsigned i)
+    {
+        if (ready.empty() || i < first || i >= first + ready.size()) {
+            first = i;
+            ready.assign(std::min<size_t>(16, heads.size() - i), {});
+            std::vector<std::thread> threads;
+            for (unsigned t = 0; t < 4; ++t)
+                threads.emplace_back([&, t] {
+                    for (size_t k = t; k < ready.size(); k += 4)
+                        ready[k] = heads[first + k].pixels(w, h);
+                });
+            for (auto &t : threads)
+                t.join();
+        }
+        return ready[i - first];
+    }
+};
+} // namespace fixture

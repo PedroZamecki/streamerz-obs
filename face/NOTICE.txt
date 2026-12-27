@@ -1,0 +1,26 @@
+Streamerz face filters for OBS
+The combined plugin is distributed under GPL-3.0-or-later.
+The source code and build instructions accompany the release in streamerz-obs.
+
+The Google MediaPipe face detector, face landmark, face blendshape and selfie
+segmentation models and the canonical face mesh are licensed under Apache-2.0.
+Streamerz converted their weights to the ncnn layout or to 16 bit numbers, reads
+the detector predictions before reshaping and keeps 7 results of the 52
+blendshapes.
+
+ncnn is copyright Tencent and its contributors. Its BSD 3-Clause license and
+the additional notices for code it incorporates follow in the release notices.
+
+The Brass glasses are adapted from "Sunglasses Khronos" by Eric Chadwick of
+Darmstadt Graphics Group GmbH, 2024, in the Khronos glTF Sample Assets:
+https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SunglassesKhronos
+They are licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+The logo was removed, and the arms, materials, position and scale changed. No
+endorsement is implied.
+
+The mannequin in the previews is adapted from the Universal Animation Library
+by Quaternius, under the CC0 1.0 public domain dedication:
+https://quaternius.com/packs/universalanimationlibrary.html
+
+Embedded model images use stb_image by Sean Barrett and contributors, under
+the public domain dedication in ncnn's src/stb_image.h.

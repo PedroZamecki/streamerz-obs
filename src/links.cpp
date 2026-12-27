@@ -4,11 +4,14 @@
 // its scene's name), and switches that canvas itself the moment the main scene changes. Written here
 // exactly as Aitum's Link box writes it, on OBS's UI thread where Aitum reads and writes it too.
 #include "streamerz.h"
+#include "canvas.h"
 #include <string>
 #include <vector>
 
 #if LIBOBS_API_MAJOR_VER >= 31
 namespace {
+using namespace streamerz;
+
 constexpr size_t MAX_NAME = 1024;
 
 bool on_main(obs_source_t *source)
@@ -16,22 +19,20 @@ bool on_main(obs_source_t *source)
     if (!source || !obs_source_is_scene(source))
         return false;
     obs_canvas_t *canvas = obs_source_get_canvas(source);
-    obs_canvas_t *main = obs_get_main_canvas();
-    const bool ok = canvas && canvas == main;
+    const bool ok = canvas && is_main(canvas);
     obs_canvas_release(canvas);
-    obs_canvas_release(main);
     return ok;
 }
 
 // The entry for this canvas size in a scene's links, or -1.
-long long find(obs_data_array_t *links, long long width, long long height)
+long long find(obs_data_array_t *links, Size size)
 {
     const size_t count = links ? obs_data_array_count(links) : 0;
     for (size_t i = 0; i < count; i++) {
         obs_data_t *item = obs_data_array_item(links, i);
         if (!item)
             continue;
-        const bool hit = obs_data_get_int(item, "width") == width && obs_data_get_int(item, "height") == height;
+        const bool hit = obs_data_get_int(item, "width") == size.width && obs_data_get_int(item, "height") == size.height;
         obs_data_release(item);
         if (hit)
             return static_cast<long long>(i);
@@ -39,12 +40,12 @@ long long find(obs_data_array_t *links, long long width, long long height)
     return -1;
 }
 
-std::string linked(obs_source_t *scene, long long width, long long height)
+std::string linked(obs_source_t *scene, Size size)
 {
     obs_data_t *settings = obs_source_get_settings(scene);
     obs_data_array_t *links = obs_data_get_array(settings, "canvas");
     std::string name;
-    if (const long long at = find(links, width, height); at >= 0) {
+    if (const long long at = find(links, size); at >= 0) {
         obs_data_t *item = obs_data_array_item(links, static_cast<size_t>(at));
         name = obs_data_get_string(item, "scene");
         obs_data_release(item);
@@ -56,7 +57,7 @@ std::string linked(obs_source_t *scene, long long width, long long height)
 
 // A canvas other than Main with this size holds a scene with this name.
 struct Target {
-    long long width, height;
+    Size size;
     const std::string &name;
     bool found;
 };
@@ -64,12 +65,7 @@ struct Target {
 bool has_scene(void *param, obs_canvas_t *canvas)
 {
     auto &t = *static_cast<Target *>(param);
-    obs_canvas_t *main = obs_get_main_canvas();
-    const bool is_main = canvas == main;
-    obs_canvas_release(main);
-    obs_video_info info{};
-    if (is_main || !obs_canvas_get_video_info(canvas, &info) || info.base_width != t.width ||
-        info.base_height != t.height)
+    if (!is_other(canvas, t.size))
         return true;
     obs_canvas_enum_scenes(
         canvas,
@@ -84,7 +80,7 @@ bool has_scene(void *param, obs_canvas_t *canvas)
 
 struct Job {
     std::string uuid;
-    long long width, height;
+    Size size;
     std::string scene;
     std::vector<std::string> rows; // read: uuid, name and linked scene, three per scene
     const char *state = "failed";
@@ -98,7 +94,7 @@ void read_links(void *param)
         [](void *param, obs_source_t *scene) {
             auto &job = *static_cast<Job *>(param);
             if (on_main(scene)) {
-                if (auto name = linked(scene, job.width, job.height); !name.empty()) {
+                if (auto name = linked(scene, job.size); !name.empty()) {
                     job.rows.push_back(obs_source_get_uuid(scene));
                     job.rows.push_back(obs_source_get_name(scene));
                     job.rows.push_back(std::move(name));
@@ -120,7 +116,7 @@ void write_link(void *param)
         return;
     }
     if (!job.scene.empty()) {
-        Target target{job.width, job.height, job.scene, false};
+        Target target{job.size, job.scene, false};
         obs_enum_canvases(has_scene, &target);
         if (!target.found) {
             job.state = "no_vertical";
@@ -130,7 +126,7 @@ void write_link(void *param)
     }
     obs_data_t *settings = obs_source_get_settings(source);
     obs_data_array_t *links = obs_data_get_array(settings, "canvas");
-    const long long at = find(links, job.width, job.height);
+    const long long at = find(links, job.size);
     // Adoption may race an edit in OBS. Check on the UI thread, directly
     // beside the write, so importing an old local link never overwrites it.
     if (job.adopt && (at >= 0 || job.scene.empty())) {
@@ -150,8 +146,8 @@ void write_link(void *param)
         }
         obs_data_t *item = at >= 0 ? obs_data_array_item(links, static_cast<size_t>(at)) : obs_data_create();
         if (at < 0) {
-            obs_data_set_int(item, "width", job.width);
-            obs_data_set_int(item, "height", job.height);
+            obs_data_set_int(item, "width", job.size.width);
+            obs_data_set_int(item, "height", job.size.height);
             obs_data_array_push_back(links, item);
         }
         obs_data_set_string(item, "scene", job.scene.c_str());
@@ -160,16 +156,9 @@ void write_link(void *param)
     obs_data_array_release(links);
     obs_data_release(settings);
     // Said back as it now reads, so Streamerz trusts what OBS holds, not what it sent.
-    job.scene = linked(source, job.width, job.height);
+    job.scene = linked(source, job.size);
     obs_source_release(source);
     job.state = "ready";
-}
-
-bool size_of(obs_data_t *in, Job &job)
-{
-    job.width = obs_data_get_int(in, "width");
-    job.height = obs_data_get_int(in, "height");
-    return job.width > 0 && job.height > 0 && job.width <= 16384 && job.height <= 16384;
 }
 } // namespace
 
@@ -177,7 +166,7 @@ namespace streamerz {
 void scene_links(obs_data_t *in, obs_data_t *out, void *)
 {
     Job job{};
-    if (!size_of(in, job)) {
+    if (!size_of(in, job.size)) {
         obs_data_set_string(out, "state", "invalid");
         return;
     }
@@ -202,7 +191,7 @@ void scene_link(obs_data_t *in, obs_data_t *out, void *adopt)
     job.adopt = adopt != nullptr;
     job.uuid = obs_data_get_string(in, "sceneUuid");
     job.scene = obs_data_get_string(in, "scene");
-    if (!size_of(in, job) || job.uuid.empty() || job.uuid.size() > 64 || job.scene.size() > MAX_NAME) {
+    if (!size_of(in, job.size) || job.uuid.empty() || job.uuid.size() > 64 || job.scene.size() > MAX_NAME) {
         obs_data_set_string(out, "state", "invalid");
         return;
     }

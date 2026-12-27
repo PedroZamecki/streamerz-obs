@@ -1,0 +1,15 @@
+{
+  "id": "dog", "group": "animals", "on": "nose", "fit": true,
+  "parts": [
+    {"shape": "plate", "round": 6, "line": [[-0.6, 0.4], [1.2, 1.2], [3, 0.4], [4, -2.2], [4, -5.4], [2.9, -7.4], [1.3, -6.6], [0.2, -4], [-0.6, -1.8]], "centre": [1.7, -2.8], "thick": 0.6, "puff": 0.9, "at": [5.7, 9.4, -0.8], "turn": [0, 38, 8], "mirror": true, "color": "#6b4227", "to": "#8f5c38", "fuzz": 0.6, "sway": -0.9, "dye": true},
+    {"shape": "ball", "size": [1.75, 1.2, 1.1], "at": [0, -0.95, 7.2], "color": "#191519", "to": "#332a30", "shine": 1},
+    {"shape": "ball", "size": [0.36, 0.26, 0.2], "at": [0.62, -1.15, 8.1], "mirror": true, "color": "#050405", "shine": 0.4}
+  ],
+  "paint": [
+    {"mode": "cover", "line": [[0, 3.2], [1.4, 0.4], [3.4, -1.6], [3.2, -3.4], [0, -3.2], [-3.2, -3.4], [-3.4, -1.6], [-1.4, 0.4]], "color": "#fff4e8", "strength": 0.72, "soft": 1.6},
+    {"mode": "cover", "line": [[1.7, 5.4], [5.4, 6], [7, 3.4], [6, 0.9], [3.6, 0.6], [1.7, 1.8]], "color": "#8f5c38", "strength": 0.66, "soft": 1.4, "dye": true},
+    {"line": [[2, -2.3], [2.05, -2.3]], "closed": false, "width": 0.3, "mirror": true, "color": "#4a3428", "strength": 0.7, "soft": 0.14},
+    {"line": [[2.7, -2.7], [2.75, -2.7]], "closed": false, "width": 0.28, "mirror": true, "color": "#4a3428", "strength": 0.7, "soft": 0.14},
+    {"line": [[1.9, -3], [1.95, -3]], "closed": false, "width": 0.28, "mirror": true, "color": "#4a3428", "strength": 0.7, "soft": 0.14}
+  ]
+}

@@ -1,0 +1,6 @@
+{"id": "rainbow", "group": "magic", "magic": [
+  {"what": "rainbow", "from": "mouth", "when": "mouth"},
+  {"what": "sparkle", "from": "chin", "when": "mouth", "rate": 9, "size": 1.8, "speed": 9, "spread": 120, "life": 1.1, "fall": 14, "colors": ["#ffffff", "#fff0c2", "#d6ecff"]}
+], "bends": [
+  {"at": "eye", "reach": [4.4, 4], "size": 1.7, "mirror": true, "when": "mouth"}
+]}

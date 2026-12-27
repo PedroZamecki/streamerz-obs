@@ -168,3 +168,104 @@ and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom
   `(R - B) / 2` and `(2G - R - B) / 4`, times 1 to 32, around 16/31 and 32/63. Blue is that number less one, of 31.
   The colours are sRGB, already multiplied by how much the pixel covers.
 - The second plane has 8 bytes for a block, as the alpha of DXT5: how much the pixel covers.
+
+## Face filters (separate module)
+
+Vendor `streamerz-face`, request `filter`. How it works is in [FACE.md](FACE.md). It opens no camera itself: it works on
+a DirectShow, V4L2 or PipeWire camera that is already in OBS. What is on is kept in memory only, never in the scene
+collection.
+
+| op | fields | does |
+| --- | --- | --- |
+| looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
+| status | source | what is on, and how the camera does |
+| watch | source | counts the camera's pictures for 4 seconds, also with nothing on it. Ask `status` after 2 |
+| catch_up | source | drops the pictures that wait in OBS, once. The camera stays buffered or not, as it was |
+| set | source, layers, faces, events, quality | puts these on in place of all others |
+| add | source, layers, quality | puts these on too. One with the same key takes its place |
+| remove | source, key | takes one off |
+| off | source | takes all off and the filter away |
+| check | layers | validates layers without opening a camera or changing the filter |
+| preview | layers, turn, tilt, doing | a picture of these on a mannequin, never of the camera |
+| try_on | source, layers, faces, name?, smoothing?, sway? | open or update the local window's private camera view |
+
+Only the window uses `try_on`. With no name it opens a single view and returns its random shared memory
+`name` and `revision`. With that name and the same camera it replaces the private looks. No picture is
+returned. The window opens the memory and unlinks its name on Linux before asking for the first frame.
+The header and two BGRA slots follow the scene view format, with a close flag at byte 32 and the two
+slots' revisions at bytes 40 and 48 (aligned 64-bit words). Writing 1 at byte 32 closes the view.
+After two seconds without a request OBS releases it even if the reader crashed. No filter is added to
+the source and the copy emits no events. Each picture is OBS's own of that moment, with the face found in it, and is
+put in the memory within the same tick of OBS.
+
+`source` is the name of the camera in OBS. A layer:
+
+| field | | without it |
+| --- | --- | --- |
+| look | an id of the gallery | one of look, art, model, design, file and picture is needed |
+| art | a look as text ([LOOKS.md](LOOKS.md)) | |
+| model | full local path to a binary glTF 2 model (see [LOOKS.md](LOOKS.md)) | anchored at eyes |
+| design | absolute local path to a look JSON file, including its file name | key defaults to design |
+| values | object of number or colour overrides for variables in design or art | defaults from the look |
+| file | the full path of a picture on this computer, opened by OBS | |
+| picture | the name of an image source in OBS | |
+| on | for a model, file or picture, the place on the face | nose |
+| key | to tell it from the others, up to 64 letters | the look's id |
+| size | percent, 10 to 300 | 100 |
+| x, y | to the right and up, in hundredths of the width between the eyes, -200 to 200 | 0 |
+| angle | degrees clockwise, -180 to 180 | 0 |
+| opacity | percent, 0 to 100 | 100 |
+| color | 0xRRGGBB, for the parts that take one | as drawn |
+| seconds | goes by itself, up to 3600, also with Streamerz closed | 0, stays |
+
+`faces` is how many to follow, 1 to 3. `events` adds up what to tell: 1 `mouth`, 2 `brows`, 4 `smile`, 8 `blink`,
+16 `wink_left`, 32 `wink_right`, 64 `kiss`, 128 `found`, 256 `lost`. `faces` and `events` stay as they are when left out.
+
+`quality` stays as it is when left out: `automatic` (the default), `lightest` (at most 10 looks per second), `fastest`
+(every picture, and the camera is never delayed) or `glued` (every picture, delayed by as much as it takes). In all but
+`lightest` a look is drawn on the picture its head was found in ([FACE.md](FACE.md)). `automatic` and `fastest` can only
+slip on a computer too slow for that. A source that draws its own pictures is shown two later in `glued`.
+
+`set` and `add` also take these, which stay until they are changed or the filter goes:
+
+- `maxDelayMs` (0 to 200, 70 at first): the longest the camera may be shown later. Whole pictures of OBS, three at most.
+  `glued` may take three whatever this says.
+- `smoothing` (0 to 100, 50 at first).
+- `sway` (false at first): what hangs on a look, as ears and pompoms, swings a moment behind the head.
+- `micUuid`: the id of the microphone that waits as long as the camera, or empty for none. Its settings are not changed.
+- `catchUp`: true drops the waiting pictures by itself when the camera got 0.15 seconds behind.
+
+The answer says `quality`, the `rate` it looks at, `delayMs` (how much later the camera is shown now) and `mic`: `on`,
+`off`, or `missing` when there is no such microphone or another camera has it. A look goes on without it. `pictures` and `exact` count the last pictures shown with a face, and
+how many of them had it found in that very picture. Once a second was counted there are
+also `cameraFps` (different pictures shown in a second), `obsFps`, `ageMs` (how far behind they are), `ageKnown` (false when
+the camera was open before anyone counted, and only what was added since is known), `late` (pictures OBS itself was too
+late for in that second). `caughtMs` is what the last catching up dropped.
+
+`preview` changes nothing and needs no camera. `turn` (-45 to 45) and `tilt` (-30 to 30) are degrees, `doing` names
+expressions with commas between them (the names of the events). The answer has `size` and `rgb`: a square picture of that
+many points a side, three bytes each, in Base64.
+
+The answer has `state`:
+
+| state | |
+| --- | --- |
+| ready | done |
+| retrying | the graphics card or the tracker failed. It tries again by itself, after 1 second to 1 minute |
+| invalid | nothing was changed. `why` says what is wrong |
+| no_input | no camera has this name |
+| conflict | the camera has a filter of someone else with our name |
+| failed | OBS could not add the filter |
+
+And, but for `looks` and `off`: `layers` (each as it was asked for, with its `key`, and `left` in seconds or 0), `faces` seen now, `rate` in looks a
+second and `workerUs`, the processor time of one look.
+
+An event is a vendor event with one field, `source`, sent when an expression starts, a first face is found or the last
+one is lost. No picture, point or score is ever in an answer or an event.
+
+### Editing a look
+
+`{"op":"check","layers":[{"design":"/home/me/orbit/look.json","values":{"size":0.9,"ink":"#638aea"}}]}`
+checks the same layers that `set`, `add`, `try_on` and `preview` use. It needs no camera name. It returns
+`ready` or `invalid` with `why`. On save, resend `add` with the same key to reload a design and its files.
+Use distinct keys for multiple designs. Files are local to the computer running OBS.

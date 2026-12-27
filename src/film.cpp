@@ -18,6 +18,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <d3d11.h>
+#endif
 
 namespace {
 constexpr char MAGIC[8] = {'S', 'Z', 'F', 'I', 'L', 'M', '1', 0};
@@ -34,10 +37,12 @@ static_assert(sizeof(Header) == 32);
 struct Plane {
     size_t size;
     std::vector<uint8_t> blocks;
-    bool changed;
+    // The first and last block that changed since the picture shown, and one past it.
+    size_t from, to;
 };
 
-enum class Next { None, Reading, Ready, Failed };
+// The next picture: Due is one whose time has come.
+enum class Next { Failed, Reading, Ready, Due };
 
 struct Film {
     obs_source_t *source = nullptr;
@@ -46,8 +51,8 @@ struct Film {
     std::string path;
     std::atomic<uint32_t> asked{0};
 
-    // Whoever may touch the part below: the reader while Reading, the graphics thread otherwise.
-    std::atomic<Next> next{Next::None};
+    // Whoever made it Reading has the part below, and then the reader. The graphics thread looks at it otherwise.
+    std::atomic<Next> next{Next::Failed};
     FILE *file = nullptr;
     Header header{};
     uint32_t opened = 0, frame = 0;
@@ -57,8 +62,9 @@ struct Film {
     // The graphics thread's.
     gs_texture_t *textures[2] = {};
     float since = 0, wait = 0, pause = FIRST_WAIT;
-    uint32_t tried = 0;
     std::atomic<uint32_t> width{0}, height{0};
+    // Of the picture in the textures: another file's size is known before its first picture is drawn.
+    uint32_t shown_width = 0, shown_height = 0;
 };
 
 // With this module's own C runtime: on Windows it isn't OBS's, whose files are no use here.
@@ -108,22 +114,24 @@ bool take_picture(Film &film)
         uint32_t runs;
         if (!take(film.file, &runs) || runs > blocks)
             return false;
-        plane.changed |= runs > 0;
         for (size_t at = 0; runs--;) {
             uint32_t run[2];
             if (!take(film.file, run, 2) || run[0] > blocks - at || run[1] > blocks - at - run[0])
                 return false;
             at += run[0];
-            if (plane.size == 16) {
-                if (!take(film.file, &plane.blocks[at * 16], size_t{run[1]} * 16))
-                    return false;
-                at += run[1];
-            } else {
-                for (uint32_t i = 0; i < run[1]; i++, at++) {
-                    if (!take(film.file, &plane.blocks[at * 16], plane.size))
-                        return false;
-                }
+            if (!run[1])
+                continue;
+            // The short ones are read behind where they go, then spread from the front.
+            uint8_t *to = &plane.blocks[at * 16], *read = to + run[1] * (16 - plane.size);
+            if (!take(film.file, read, run[1] * plane.size))
+                return false;
+            for (uint32_t i = 0; plane.size < 16 && i < run[1]; i++) {
+                memcpy(to + i * 16, read + i * 8, 8);
+                memset(to + i * 16 + 8, 0, 8);
             }
+            plane.from = std::min(plane.from, at);
+            at += run[1];
+            plane.to = std::max(plane.to, at);
         }
     }
     return true;
@@ -149,7 +157,7 @@ bool open_film(Film &film, const std::string &path)
     const size_t blocks = size_t{(h.width + 3) / 4} * ((h.height + 3) / 4);
     film.planes.clear();
     for (uint32_t i = 0; i < h.planes; i++)
-        film.planes.push_back({i ? size_t{8} : size_t{16}, std::vector<uint8_t>(blocks * 16), true});
+        film.planes.push_back({i ? size_t{8} : size_t{16}, std::vector<uint8_t>(blocks * 16), 0, blocks});
     film.frame = 0;
     if (!take_picture(film))
         return false;
@@ -191,29 +199,76 @@ void read_next(void *param)
     film.next = ok ? Next::Ready : Next::Failed;
 }
 
+// Which rows of blocks to send, and the size of the picture in blocks.
+struct Rows {
+    uint32_t top, count, across, down;
+    const uint8_t *from(const Plane &plane) const { return &plane.blocks[size_t{top} * across * 16]; }
+};
+
+// Asks Direct3D itself. libobs takes a row of these formats to be a quarter as long as it is, so what it makes a
+// texture with comes out wrong below the first row. False where OBS draws with OpenGL.
+bool send_direct(gs_texture_t *&texture, const Plane &plane, const Rows &rows)
+{
+#ifdef _WIN32
+    if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11)
+        return false;
+    if (!texture || gs_texture_get_width(texture) != rows.across * 4 || gs_texture_get_height(texture) != rows.down * 4) {
+        gs_texture_destroy(texture);
+        texture = gs_texture_create(rows.across * 4, rows.down * 4, GS_DXT5, 1, nullptr, 0);
+    }
+    if (!texture)
+        return true;
+    ID3D11DeviceContext *context = nullptr;
+    static_cast<ID3D11Device *>(gs_get_device_obj())->GetImmediateContext(&context);
+    const D3D11_BOX place{0, rows.top * 4, 0, rows.across * 4, (rows.top + rows.count) * 4, 1};
+    context->UpdateSubresource(static_cast<ID3D11Texture2D *>(gs_texture_get_obj(texture)), 0, &place,
+                               rows.from(plane), rows.across * 16, 0);
+    context->Release();
+    return true;
+#else
+    return false;
+#endif
+}
+
+// Inside the graphics context. Only the rows that changed go to the card. Each round begins with a whole picture: a
+// card that was reset has it right again.
 void show(Film &film)
 {
-    const auto &h = film.header;
-    obs_enter_graphics();
+    const uint32_t across = (film.header.width + 3) / 4, down = (film.header.height + 3) / 4;
     for (size_t i = 0; i < 2; i++) {
-        if (i < film.planes.size() && !std::exchange(film.planes[i].changed, false))
+        gs_texture_t *&texture = film.textures[i];
+        if (i >= film.planes.size()) {
+            gs_texture_destroy(std::exchange(texture, nullptr));
             continue;
-        gs_texture_destroy(film.textures[i]);
-        film.textures[i] = nullptr;
-        if (i < film.planes.size()) {
-            const uint8_t *blocks = film.planes[i].blocks.data();
-            film.textures[i] = gs_texture_create((h.width + 3) / 4 * 4, (h.height + 3) / 4 * 4, GS_DXT5, 1, &blocks, 0);
         }
+        Plane &plane = film.planes[i];
+        const size_t from = std::exchange(plane.from, SIZE_MAX), to = std::exchange(plane.to, 0);
+        if (from >= to)
+            continue;
+        const auto top = static_cast<uint32_t>(from / across), end = static_cast<uint32_t>((to - 1) / across) + 1;
+        const Rows whole{0, down, across, down}, changed{top, end - top, across, down};
+        const Rows &rows = texture && film.frame ? changed : whole;
+        if (send_direct(texture, plane, rows))
+            continue;
+        // OpenGL gets them through another texture, unless they are most of the picture.
+        const bool part = rows.count <= down / 2;
+        const uint8_t *blocks = part ? rows.from(plane) : plane.blocks.data();
+        gs_texture_t *made = gs_texture_create(across * 4, (part ? rows.count : down) * 4, GS_DXT5, 1, &blocks, 0);
+        if (part)
+            gs_copy_texture_region(texture, 0, rows.top * 4, made, 0, 0, across * 4, rows.count * 4);
+        else
+            std::swap(texture, made);
+        gs_texture_destroy(made);
     }
-    obs_leave_graphics();
-    film.width = h.width;
-    film.height = h.height;
+}
+
+bool claim(Film &film, Next from)
+{
+    return film.next.compare_exchange_strong(from, Next::Reading);
 }
 
 void go_on(Film &film)
 {
-    film.tried = film.asked;
-    film.next = Next::Reading;
     obs_queue_task(OBS_TASK_DESTROY, read_next, &film, false);
 }
 
@@ -224,13 +279,14 @@ void tick(void *data, float seconds)
     const Next next = film.next;
     if (next == Next::Reading)
         return;
-    const bool fresh = film.tried != film.asked;
-    // The first picture is read right away, so it is there when its scene comes.
-    if (next == Next::None || (fresh && next == Next::Failed)) {
+    // Another file. Its first picture is read right away, so it is there when its scene comes.
+    if (film.opened != film.asked) {
         film.pause = FIRST_WAIT;
-        return go_on(film);
+        if (claim(film, next))
+            go_on(film);
+        return;
     }
-    if (!obs_source_showing(film.source) && film.textures[0] && !fresh)
+    if (next == Next::Due || (film.textures[0] && !obs_source_showing(film.source)))
         return;
     if (next == Next::Failed) {
         // Its drive may come back. The last picture stays until then.
@@ -239,20 +295,20 @@ void tick(void *data, float seconds)
             return;
         film.wait = 0;
         film.pause = std::min(film.pause * 2, LONGEST_WAIT);
-        return go_on(film);
+        if (claim(film, next))
+            go_on(film);
+        return;
     }
     const float each = 1.f / static_cast<float>(film.header.rate);
     film.since += seconds;
-    if (film.textures[0] && film.since < each && !fresh)
+    if (film.textures[0] && film.since < each)
         return;
     // Late ones are shown one after the other: nobody waits for a certain one.
     film.since = std::clamp(film.since - each, 0.f, each);
     film.pause = FIRST_WAIT;
-    show(film);
-    if (film.header.frames > 1 || fresh)
-        go_on(film);
-    else
-        film.since = -1e9f;
+    film.width = film.header.width;
+    film.height = film.header.height;
+    film.next = Next::Due;
 }
 
 // Colours are kept as brightness and two differences, which holds soft gradients: `image` has the differences
@@ -332,6 +388,16 @@ bool can_draw = true;
 void draw(void *data, gs_effect_t *)
 {
     auto &film = *static_cast<Film *>(data);
+    if (claim(film, Next::Due)) {
+        show(film);
+        film.shown_width = film.header.width;
+        film.shown_height = film.header.height;
+        // A film of one picture stays as it is.
+        if (film.header.frames > 1)
+            go_on(film);
+        else
+            film.next = Next::Due;
+    }
     if (!film.textures[0])
         return;
     if (!effect && can_draw) {
@@ -352,7 +418,7 @@ void draw(void *data, gs_effect_t *)
     if (film.textures[1])
         gs_effect_set_texture(gs_effect_get_param_by_name(effect, "cover"), film.textures[1]);
     while (gs_effect_loop(effect, film.textures[1] ? "DrawSeeThrough" : "Draw"))
-        gs_draw_sprite_subregion(film.textures[0], 0, 0, 0, film.width, film.height);
+        gs_draw_sprite_subregion(film.textures[0], 0, 0, 0, film.shown_width, film.shown_height);
     gs_blend_state_pop();
     gs_enable_framebuffer_srgb(srgb);
 }

@@ -1,0 +1,21 @@
+{
+  "id": "lynx",
+  "group": "animals",
+  "on": "forehead",
+  "image": "lynx.png",
+  "keys": [
+    {"seconds": 0, "scale": 2.01, "move": [0, 3.1, -3.1]},
+    {"seconds": 1.7, "scale": 2.01, "move": [0, 3.23, -3.1], "turn": [0, 0, -0.8]},
+    {"seconds": 3.4, "scale": 2.01, "move": [0, 3.1, -3.1]}
+  ],
+  "paint": [
+    {"line": [[3, -1.6], [6.1, 0], [7.5, -0.5], [5, -2]], "mirror": true, "color": "#ed7773", "soft": 2.6, "strength": 0.27},
+    {"mode": "cover", "line": [[-0.82, -0.85], [0, -0.75], [0.82, -0.85], [0.55, -1.31], [0, -1.65], [-0.55, -1.31]], "color": "#26182d", "soft": 0.08},
+    {"mode": "cover", "line": [[-0.49, -0.94], [-0.2, -0.9]], "closed": false, "width": 0.12, "color": "#ffd6aa", "soft": 0.08},
+    {"mode": "cover", "line": [[2.1, -1.95], [4.2, -1.53], [6.61, -1.04]], "mirror": true, "closed": false, "width": 0.14, "taper": true, "color": "#382033", "soft": 0.06, "strength": 0.84},
+    {"mode": "cover", "line": [[2.4, -2.45], [5.4, -2.43], [7.39, -2.8]], "mirror": true, "closed": false, "width": 0.12, "taper": true, "color": "#382033", "soft": 0.06, "strength": 0.84},
+    {"mode": "cover", "line": [[1.9, -2.85], [4.2, -3.23], [6.35, -4.3]], "mirror": true, "closed": false, "width": 0.1, "taper": true, "color": "#382033", "soft": 0.06, "strength": 0.84},
+    {"mode": "cover", "on": "upper lash", "width": 0.2, "mirror": true, "color": "#23172a", "soft": 0.09},
+    {"on": "lips", "color": "#bd4557", "soft": 0.24, "strength": 0.65}
+  ]
+}

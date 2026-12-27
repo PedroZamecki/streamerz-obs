@@ -15,15 +15,23 @@ jobs:
   linux:
     # The oldest runner: a module built on a new glibc doesn't load on older systems.
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev qt6-base-dev libgl-dev
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsimde-dev qt6-base-dev libgl-dev libegl-dev
+      - name: Build the camera runtime separately
+        run: |
+          mkdir -p build/face
+          cd build/face
+          cmake -P ../../scripts/face-dependencies.cmake
+          python3 ../../scripts/build-face-runtime.py ncnn runtime --jobs 3
+      - run: cmake -S . -B build -DSTREAMERZ_FACE=ON "-DSTREAMERZ_FACE_MODELS=$PWD/build/face/model" "-Dncnn_DIR=$PWD/build/face/runtime/dist/lib/cmake/ncnn" -DCMAKE_BUILD_TYPE=Release -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
       - run: cmake --build build --parallel
       - run: |
           mkdir dist
           strip --strip-unneeded -o dist/streamerz-obs-linux-x86_64.so build/streamerz-obs.so
+          strip --strip-unneeded -o dist/streamerz-face-linux-x86_64.so build/streamerz-face.so
+          cat face/NOTICE.txt build/face/ncnn/LICENSE.txt licenses/*.txt > dist/streamerz-face-licenses.txt
           cp build/build-id dist/build-id-linux
           cp build/minimum-obs dist/minimum-obs-linux
       - uses: actions/upload-artifact@v4
@@ -31,18 +39,25 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         # PowerShell cuts an argument like -DX=1.0.0 at its first dot.
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -A x64 -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
+      - name: Build the camera runtime separately
+        run: |
+          mkdir -p build/face
+          cd build/face
+          cmake -P ../../scripts/face-dependencies.cmake
+          python3 ../../scripts/build-face-runtime.py ncnn runtime --jobs 3
+      - run: cmake -S . -B build -DSTREAMERZ_FACE=ON "-DSTREAMERZ_FACE_MODELS=$PWD/build/face/model" "-Dncnn_DIR=$PWD/build/face/runtime/dist/lib/cmake/ncnn" -A x64 -DSTREAMERZ_OBS_SDK=ON -DSTREAMERZ_RELEASE=${{ inputs.version }}
       - run: cmake --build build --config Release --parallel
       - run: |
           mkdir dist
           cp build/streamerz-obs.dll dist/streamerz-obs-windows-x86_64.dll
+          cp build/streamerz-face.dll dist/streamerz-face-windows-x86_64.dll
           cp build/build-id dist/build-id-windows
           cp build/minimum-obs dist/minimum-obs-windows
       - uses: actions/upload-artifact@v4

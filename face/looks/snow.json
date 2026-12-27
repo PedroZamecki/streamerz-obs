@@ -1,0 +1,6 @@
+{"id": "snow", "group": "season", "magic": [
+  {"what": "snow", "from": "eyes", "area": 34, "rate": 16, "size": 1.7, "speed": 16, "spread": 180, "life": 3, "fall": 7, "colors": ["#ffffff", "#e3f1ff"]}
+], "paint": [
+  {"line": [[-1.8, 0.8], [1.8, 0.8], [1.6, -1.6], [-1.6, -1.6]], "color": "#ff8f8f", "strength": 0.5, "soft": 1.6},
+  {"line": [[3.4, -0.9], [6.2, 0.4], [6.8, -1.2], [4.4, -2]], "mirror": true, "color": "#ff8f94", "strength": 0.5, "soft": 2.2}
+]}

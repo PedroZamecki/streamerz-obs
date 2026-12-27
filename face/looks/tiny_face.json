@@ -1,0 +1,5 @@
+{"id": "tiny_face", "group": "shape", "bends": [
+  {"at": "eye", "reach": [3.4, 2.7], "size": 0.55, "move": [-0.5, -0.4], "mirror": true},
+  {"at": "nose", "reach": [3, 3.6], "size": 0.6, "move": [0, 0.3]},
+  {"at": "mouth", "reach": [4.4, 3], "size": 0.5, "move": [0, 0.8]}
+]}

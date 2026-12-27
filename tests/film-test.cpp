@@ -1,20 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Isolated Linux integration test: plays small films in libobs alone. Run inside xvfb-run.
 #include "film.cpp"
-#include <obs-nix-platform.h>
-#include <X11/Xlib.h>
+#include "isolated.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
-
-static void check(bool ok, const char *what)
-{
-    if (!ok) {
-        fprintf(stderr, "Failed: %s\n", what);
-        std::exit(1);
-    }
-}
 
 static void put(std::string &to, uint32_t n)
 {
@@ -40,8 +31,8 @@ static std::string head(uint32_t width, uint32_t height, uint32_t rate, uint32_t
     return f;
 }
 
-// 6 by 6, so two blocks each way and an edge that is cut: white, then its first block turns red.
-static std::string film(uint32_t planes)
+// 6 by 6, so two blocks each way and an edge that is cut: white, then one block turns red, the first or another.
+static std::string film(uint32_t planes, uint32_t turned = 0)
 {
     auto f = head(6, 6, 10, 2, planes);
     const auto white = block(255, 16, 32), red = block(64, 31, 16);
@@ -55,7 +46,7 @@ static std::string film(uint32_t planes)
             f += (i == 3 ? half : covered) + rest;
     }
     for (const auto &first : {red, white}) {
-        put(f, 1), put(f, 0), put(f, 1);
+        put(f, 1), put(f, turned), put(f, 1);
         f += first;
         if (planes == 2)
             put(f, 0);
@@ -134,20 +125,7 @@ static void play(const std::string &path)
 
 int main()
 {
-    XInitThreads();
-    Display *display = XOpenDisplay(nullptr);
-    check(display, "X display");
-    obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
-    obs_set_nix_platform_display(display);
-    check(obs_startup("en-US", nullptr, nullptr), "libobs");
-    obs_video_info info{};
-    info.graphics_module = "libobs-opengl.so";
-    info.fps_num = 60;
-    info.fps_den = 1;
-    info.base_width = info.output_width = 320;
-    info.base_height = info.output_height = 180;
-    info.output_format = VIDEO_FORMAT_RGBA;
-    check(obs_reset_video(&info) == OBS_VIDEO_SUCCESS, "libobs graphics");
+    const Isolated obs(60);
     streamerz::film_register();
 
     const auto folder = std::filesystem::temp_directory_path() / ("film-test-" + std::to_string(getpid()));
@@ -170,6 +148,11 @@ int main()
         check(near(pixel(5, 5), WHITE), "only what changed is another");
         check(turns(1, 1, WHITE), "and round again");
     }
+
+    write(at("below"), film(1, 3));
+    play(at("below"));
+    check(turns(5, 5, RED) && near(pixel(1, 1), WHITE) && near(pixel(1, 5), WHITE), "a part below goes to its place");
+    check(turns(5, 5, WHITE), "and back");
 
     write(at("through"), film(2));
     play(at("through"));
@@ -205,6 +188,4 @@ int main()
     obs_wait_for_destroy_queue();
     streamerz::film_stop();
     std::filesystem::remove_all(folder);
-    obs_shutdown();
-    XCloseDisplay(display);
 }
