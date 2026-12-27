@@ -220,9 +220,11 @@ obs_weak_source_release
 os_file_exists
 os_gettime_ns
 os_sleep_ms
+os_sleepto_ns
 os_utf8_to_wcs_ptr
 proc_handler_add
 proc_handler_call
 source_profiler_enable
 source_profiler_get_result
 source_profiler_gpu_enable
+video_format_get_parameters_for_format
