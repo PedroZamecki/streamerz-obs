@@ -266,8 +266,11 @@ static void test_life()
         std::swap(mic, old);
         obs_source_release(old);
     }
+    // OBS ends what was taken off when it has time. The microphone doesn't wait for that.
+    auto old = obs_source_get_filter_by_name(camera, face::title);
     ask(R"({"op":"off"})");
     check(says(ask(pair), "\"on\"") && filters(1), "off, and at once on again");
+    obs_source_release(old);
     ask(R"({"op":"off"})");
     check(filters(0) && !obs_source_get_sync_offset(mic), "off leaves the microphone as it was");
     check(says(ask(pair), "\"on\"") && filters(1), "on again");

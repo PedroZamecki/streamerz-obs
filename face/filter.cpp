@@ -277,6 +277,8 @@ struct Filter {
         std::lock_guard guard(lock);
         leaving = true;
         flush.restore(parent);
+        // At once: this filter may live on for a while, and the next one needs the microphone.
+        microphone.release();
     }
 
     Result &result() { return answers[newest]; }
