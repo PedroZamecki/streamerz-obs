@@ -27,7 +27,7 @@ class Face(unittest.TestCase):
                                       r'WinHttp\w*|curl\w*|obs_data_save\w*|obs_source_update|obs_source_save|os_quick_write\w*)\b', source.name)
 
     def test_only_the_camera_and_a_word_leave_the_filter(self):
-        text = (ROOT/'face/filter.cpp').read_text(encoding='utf-8')
+        text = ''.join((ROOT/'face'/name).read_text(encoding='utf-8') for name in ('filter.cpp', 'requests.h'))
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
                          {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'ageMs', 'ageKnown', 'cameraFps', 'cameraTiming', 'caughtMs', 'late', 'mic', 'obsFps', 'faces', 'pictures', 'exact', 'size', 'rgb'})
