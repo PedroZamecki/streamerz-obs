@@ -158,7 +158,7 @@ obs_remove_raw_audio_callback
 obs_remove_raw_video_callback
 obs_remove_tick_callback
 obs_render_canvas_texture_src_color_only
-obs_reset_audio
+obs_reset_audio2
 obs_reset_video
 obs_save_source
 obs_set_output_source

@@ -51,6 +51,36 @@ static void heard(void *, size_t, audio_data *audio)
     }
 }
 
+// One OBS period at 30 fps is 33333333 ns. At 48 kHz that must delay an
+// impulse by 1600 samples, even when it crosses an audio block boundary.
+static void check_samples()
+{
+    constexpr unsigned block = 1024;
+    face::Line line;
+    line.make();
+    obs_audio_data packet{};
+    packet.frames = block;
+    float left[block], right[block];
+    packet.data[0] = reinterpret_cast<uint8_t *>(left);
+    packet.data[1] = reinterpret_cast<uint8_t *>(right);
+    for (unsigned frames : {1u, 2u, 0u}) {
+        line.want = frames * frame_ns;
+        for (unsigned i = 0; i < 10; ++i) {
+            std::fill_n(left, block, 0.f);
+            std::fill_n(right, block, 0.f);
+            if (i == 4) {
+                left[block - 1] = 1;
+                right[block - 1] = -1;
+            }
+            line.pass(&packet);
+            for (unsigned j = 0; j < block; ++j) {
+                const bool pulse = i * block + j == 5 * block - 1 + frames * (hz / 30);
+                check(left[j] == (pulse ? 1.f : 0.f) && right[j] == -left[j], "exact delay on both channels");
+            }
+        }
+    }
+}
+
 // Both from one clock, as a camera and a microphone are.
 static void play(obs_source_t *mic)
 {
@@ -110,14 +140,17 @@ static double measure(const char *what, unsigned seconds)
     return usual;
 }
 
-static int test()
+static int test(bool dynamic)
 {
     w = 320;
     h = 240;
     face::factory = []() -> std::unique_ptr<face::Tracker> { return std::make_unique<Script>(); };
     Isolated obs(30, w, h);
-    obs_audio_info sound{hz, SPEAKERS_STEREO};
-    check(obs_reset_audio(&sound), "sound");
+    // Keep the mixer latency fixed throughout the comparison. Dynamic
+    // buffering can insert a 1024-sample block between two measurements.
+    obs_audio_info2 sound{hz, SPEAKERS_STEREO, dynamic ? 960u : 100u, !dynamic};
+    check(obs_reset_audio2(&sound), "sound");
+    check_samples();
     open(nullptr, true);
     obs_source_info info{};
     info.id = "test_microphone";
@@ -133,7 +166,7 @@ static int test()
     obs_add_raw_video_callback(nullptr, seen, nullptr);
     obs_add_raw_audio_callback(0, nullptr, heard, nullptr);
     std::thread player(play, mic);
-    os_sleep_ms(3000); // OBS makes room for late sound at its start, with a click of its own.
+    os_sleep_ms(3000); // Let both streams start before measuring.
     {
         std::lock_guard hold(guard);
         roughest = 0;

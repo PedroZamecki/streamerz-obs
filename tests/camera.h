@@ -236,6 +236,20 @@ static int hiccup()
     obs_source_filter_add(camera, tap);
     obs_source_release(tap);
     obs_set_output_source(0, camera);
+    // Attach to a camera already showing a picture. Until the next one arrives
+    // the filter has no timestamp, even if OBS draws the old picture many times.
+    uint32_t blank[32 * 32]{};
+    deliver(camera, 32, 32, blank, 1);
+    for (unsigned i = 0; i < 100 && !shown_now; ++i)
+        os_sleep_ms(10);
+    check(shown_now == 1, "a picture before the look");
+    check(says(ask(R"({"op":"set","quality":"glued","layers":[{"look":"cat"}]})"), "ready"), "attach to a still camera");
+    os_sleep_ms(300);
+    obs_enter_graphics();
+    auto f = filter();
+    check(f && !f->picture && !f->asked_at && !f->told.delayMs, "no tracking or delay until the next picture");
+    obs_leave_graphics();
+    ask(R"({"op":"off"})");
     std::thread producer(stream);
     auto told = [](const char *key) {
         auto data = obs_data_create_from_json(ask(R"({"op":"status"})").c_str());

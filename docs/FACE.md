@@ -318,6 +318,11 @@ OBS hands them to an encoder):
 | 33 ms | 33.3 ms too early | 0.0 ms |
 | 67 ms | | 0.0 ms |
 
+The test also sends a pulse through both channels across 1024-sample blocks. At 48 kHz and 30 pictures a second,
+it must come out exactly 1600 samples later for one picture, 3200 for two and at once when the delay ends.
+The mixer buffer is fixed for this comparison. Run `face-test sync dynamic` to include OBS growing its own buffer.
+One extra block there shifts the output by 21.3 ms. Streamerz leaves the mixer settings alone.
+
 ## A camera that gets slow
 
 Two causes were found, and neither is the filter:

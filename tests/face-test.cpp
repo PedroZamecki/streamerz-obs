@@ -852,7 +852,7 @@ int main(int argc, char **argv)
     if (part == "cameras")
         return argc > 2 ? cameras::hiccup() : cameras::soak();
     if (part == "sync")
-        return in_step::test();
+        return in_step::test(argc > 2 && std::string(argv[2]) == "dynamic");
     if (part == "latency" && argc >= 3)
         return latency::test(unsigned(atoi(argv[2])), argc > 3 ? argv[3] : "automatic", argc > 4 ? unsigned(atoi(argv[4])) : 0);
     if (part == "clip")

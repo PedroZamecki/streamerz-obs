@@ -51,7 +51,9 @@ struct Line {
     {
         if (ring.empty())
             return audio;
-        const auto asked = std::min(size_t(want.load(std::memory_order_relaxed) * rate / 1000000000), size - 1);
+        // A 30 fps period is rounded down to 33333333 ns. It still lasts 1600 samples at 48 kHz.
+        const auto ns = want.load(std::memory_order_relaxed);
+        const auto asked = std::min(size_t((ns * rate + 500000000) / 1000000000), size - 1);
         const unsigned fade = rate / 50;
         auto end = tap;
         end.at += audio->frames;
