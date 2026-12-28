@@ -165,48 +165,83 @@ class Glb
         need(!bump || (normals.count && tangents.count == positions.count), "normal maps need tangents and normals");
         auto &base = pbr["baseColorFactor"];
         auto &mode = material["alphaMode"].text;
-        bool clear = mode == "BLEND" || mode == "MASK";
-        float strength = material["occlusionTexture"]["strength"].num(1, 0, 1);
+        const bool clear = mode == "BLEND" || mode == "MASK", maskMode = mode == "MASK";
+        const float strength = material["occlusionTexture"]["strength"].num(1, 0, 1);
+        const float baseFactor[4] = {number(base, 0, 1, 0, 1), number(base, 1, 1, 0, 1), number(base, 2, 1, 0, 1),
+                                     number(base, 3, 1, 0, 1)};
+        auto &emissive = material["emissiveFactor"];
+        const float emitFactor[3] = {number(emissive, 0, 0, 0, 1), number(emissive, 1, 0, 0, 1), number(emissive, 2, 0, 0, 1)};
+        const float alphaCutoff = maskMode ? material["alphaCutoff"].num(.5f, 0, 1) : 0.f;
+        const float roughFactor = pbr["roughnessFactor"].num(1, 0, 1), metalFactor = pbr["metallicFactor"].num(1, 0, 1);
+        const float normalScale = bump ? material["normalTexture"]["scale"].num(1, 0, 8) : 1.f;
+        const Point still = look.on.still();
+        const Point nx = matrix.y.cross(matrix.z), ny = matrix.z.cross(matrix.x), nz = matrix.x.cross(matrix.y);
+        const bool uniformColor = !albedo && !occlusion && !emission;
+        uint32_t flatColor = 0;
+        float flatGlow = 0;
+        if (uniformColor) {
+            float opacity = clear ? baseFactor[3] : 1.f;
+            if (maskMode)
+                opacity = opacity < alphaCutoff ? 0.f : 1.f;
+            flatColor = uint32_t(255 * opacity + .5f) << 24;
+            for (unsigned k = 0; k < 3; ++k) {
+                flatGlow = std::max(flatGlow, emitFactor[k]);
+                float c = std::min(1.f, baseFactor[k] + emitFactor[k]);
+                flatColor |= uint32_t(std::pow(c, 1.f / 2.2f) * 255 + .5f) << (k * 8);
+            }
+        }
         Mesh mesh;
-        float det = matrix.x.dot(matrix.y.cross(matrix.z));
+        mesh.vertices.reserve(positions.count);
+        mesh.indices.reserve(n);
+        float det = matrix.x.dot(nx);
         need(std::abs(det) > 1e-15f, "flat model transform");
+        const float normalSign = det < 0 ? -1.f : 1.f;
         for (unsigned i = 0; i < positions.count; ++i) {
             auto p = matrix.origin + matrix.apply(positions.point(i));
-            float d = (p - look.on.still()).length();
+            float d = (p - still).length();
             need(d <= 60, "model must fit within 60 cm of its anchor");
             look.reach = std::max(look.reach, d);
-            auto sample = [&](const Texture *map) {
-                return map ? map->sample(uv.component(i, 0), uv.component(i, 1)) : std::array<float, 4>{1, 1, 1, 1};
-            };
-            auto rgb = sample(albedo), mr = sample(rough), lit = sample(emission);
-            float ao = 1 + strength * (sample(occlusion)[0] - 1);
-            float opacity = clear ? number(base, 3, 1, 0, 1) * rgb[3] : 1.f;
-            if (mode == "MASK")
-                opacity = opacity < material["alphaCutoff"].num(.5f, 0, 1) ? 0 : 1;
-            uint32_t color = uint32_t(255 * opacity + .5f) << 24;
-            float glow = 0;
-            for (unsigned k = 0; k < 3; ++k) {
-                float emit = number(material["emissiveFactor"], k, 0, 0, 1) * std::pow(lit[k], 2.2f);
-                glow = std::max(glow, emit);
-                float c = std::min(1.f, number(base, k, 1, 0, 1) * std::pow(rgb[k], 2.2f) * ao + emit);
-                color |= uint32_t(std::pow(c, 1.f / 2.2f) * 255 + .5f) << (k * 8);
+            float u = 0, vcoord = 0;
+            if (mapped) {
+                u = uv.component(i, 0);
+                vcoord = uv.component(i, 1);
             }
-            float shine = 1 - pbr["roughnessFactor"].num(1, 0, 1) * mr[1];
-            float metal = pbr["metallicFactor"].num(1, 0, 1) * mr[2];
+            auto sample = [&](const Texture *map) {
+                return map ? map->sample(u, vcoord) : std::array<float, 4>{1, 1, 1, 1};
+            };
+            uint32_t color = flatColor;
+            float glow = flatGlow;
+            if (!uniformColor) {
+                auto rgb = sample(albedo), lit = sample(emission);
+                float ao = occlusion ? 1 + strength * (sample(occlusion)[0] - 1) : 1.f;
+                float opacity = clear ? baseFactor[3] * rgb[3] : 1.f;
+                if (maskMode)
+                    opacity = opacity < alphaCutoff ? 0.f : 1.f;
+                color = uint32_t(255 * opacity + .5f) << 24;
+                glow = 0;
+                for (unsigned k = 0; k < 3; ++k) {
+                    float emit = emitFactor[k] * (emission ? std::pow(lit[k], 2.2f) : 1.f);
+                    glow = std::max(glow, emit);
+                    float c = std::min(1.f, baseFactor[k] * (albedo ? std::pow(rgb[k], 2.2f) : 1.f) * ao + emit);
+                    color |= uint32_t(std::pow(c, 1.f / 2.2f) * 255 + .5f) << (k * 8);
+                }
+            }
+            auto mr = rough ? rough->sample(u, vcoord) : std::array<float, 4>{1, 1, 1, 1};
+            float shine = 1 - roughFactor * mr[1];
+            float metal = metalFactor * mr[2];
             Point normal;
             if (normals.count) {
                 auto v = normals.point(i);
                 if (bump) {
                     auto t = tangents.point(i);
                     auto b = v.cross(t) * tangents.component(i, 3);
-                    auto map = sample(bump);
-                    float scale = material["normalTexture"]["scale"].num(1, 0, 8);
-                    v = (t * (2 * map[0] - 1) + b * (2 * map[1] - 1)) * scale + v * (2 * map[2] - 1);
+                    auto map = bump->sample(u, vcoord);
+                    v = (t * (2 * map[0] - 1) + b * (2 * map[1] - 1)) * normalScale + v * (2 * map[2] - 1);
                 }
-                normal = matrix.y.cross(matrix.z) * v.x + matrix.z.cross(matrix.x) * v.y + matrix.x.cross(matrix.y) * v.z;
+                normal = nx * v.x + ny * v.y + nz * v.z;
                 float len = normal.length();
                 need(std::isfinite(len) && len > 0, "empty model normal");
-                normal = normal * ((det < 0 ? -1.f : 1.f) / len);
+                normal = normal * (normalSign / len);
             }
             mesh.vertices.push_back({p, normal, color, shine, metal, glow});
         }
@@ -221,7 +256,9 @@ class Glb
             soften(mesh);
         auto &to = clear ? look.clear : look.solid;
         auto start = uint32_t(to.vertices.size());
+        to.vertices.reserve(to.vertices.size() + mesh.vertices.size());
         to.vertices.insert(to.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+        to.indices.reserve(to.indices.size() + mesh.indices.size());
         for (auto i : mesh.indices)
             to.indices.push_back(start + i);
     }
@@ -325,27 +362,41 @@ class Glb
             }
         if (!any)
             return;
-        for (int stride : {1, width, 1, width}) {
-            for (int i = 0; i < width * height; ++i) {
-                float sum = 0;
-                for (int j = -2; j <= 2; ++j) {
-                    int k = i + j * stride;
-                    if (k >= 0 && k < width * height && (stride != 1 || k / width == i / width))
-                        sum += mask[k] * (3 - std::abs(j));
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int y = 0; y < height; ++y) {
+                const int row = y * width;
+                for (int x = 0; x < width; ++x) {
+                    float sum = 0;
+                    for (int j = -2; j <= 2; ++j)
+                        if (int kx = x + j; kx >= 0 && kx < width)
+                            sum += mask[row + kx] * float(3 - std::abs(j));
+                    temp[row + x] = sum * (1.f / 9.f);
                 }
-                temp[i] = sum / 9;
             }
-            mask.swap(temp);
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x) {
+                    float sum = 0;
+                    for (int j = -2; j <= 2; ++j)
+                        if (int ky = y + j; ky >= 0 && ky < height)
+                            sum += temp[ky * width + x] * float(3 - std::abs(j));
+                    mask[y * width + x] = sum * (1.f / 9.f);
+                }
         }
         paint.rgba.resize(size_t(paint.w) * paint.h * 4);
-        for (int y = 0; y < paint.h; ++y)
-            for (int x = 0; x < paint.w; ++x) {
-                auto p = paint.rgba.data() + (y * paint.w + x) * 4;
-                p[0] = 77;
-                p[1] = 51;
-                p[2] = 71;
-                p[3] = uint8_t(65 * mask[y * height / paint.h * width + x * width / paint.w]);
+        std::array<uint8_t, width> alpha{};
+        for (int y = 0; y < paint.h; ++y) {
+            const int sy = y * height / paint.h;
+            if (!y || sy != (y - 1) * height / paint.h)
+                for (int x = 0; x < width; ++x)
+                    alpha[x] = uint8_t(65 * mask[sy * width + x]);
+            auto dst = paint.rgba.data() + size_t(y) * paint.w * 4;
+            for (int x = 0; x < paint.w; ++x, dst += 4) {
+                dst[0] = 77;
+                dst[1] = 51;
+                dst[2] = 71;
+                dst[3] = alpha[x * width / paint.w];
             }
+        }
     }
 
     void load(Look &look, const std::vector<uint8_t> &file, float scale, Point at)
