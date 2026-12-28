@@ -298,8 +298,8 @@ Use keys diferentes para vários desenhos. Os arquivos são locais do computador
 
 ### Usar sem o Streamerz
 
-No OBS, abra os Filtros da câmera, adicione **Filtros faciais do Streamerz** e escolha um visual. Use **Add layer**
-para combinar visuais, ou **Wear only this look** para recomeçar. Defina atalhos de alternar, próximo e anterior em Configurações,
+No OBS, abra **Painéis > Galeria do Streamerz**, escolha uma câmera e clique nos visuais para usar ou tirar, ou num efeito
+para tocá-lo. Defina atalhos de alternar, próximo e anterior em Configurações,
 Atalhos. Os filtros pertencem à câmera deles. Uma mudança feita pela conexão também pertence àquela coleção de cenas.
 
 Conecte um cliente ao WebSocket autenticado do OBS. Numa ação do Stream Deck que envia pedidos crus do OBS,

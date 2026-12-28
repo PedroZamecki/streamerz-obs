@@ -298,8 +298,8 @@ Use distinct keys for multiple designs. Files are local to the computer running 
 
 ### Use without Streamerz
 
-In OBS, open the camera's Filters, add **Streamerz face filters** and pick a look. Use **Add layer**
-to combine looks, or **Wear only this look** to start over. Bind toggle, next and previous in Settings,
+In OBS, open **Docks > Streamerz gallery**, pick a camera and click looks to wear or take off, or an effect
+to play it. Bind toggle, next and previous in Settings,
 Hotkeys. Filters belong to their camera. A change made through the connection also belongs to that scene collection.
 
 Connect a client to OBS's authenticated WebSocket. In a Stream Deck action that sends OBS raw requests,
