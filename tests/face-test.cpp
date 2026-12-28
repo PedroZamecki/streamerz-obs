@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <QPainter>
 // The face filter in an isolated libobs, on a drawn head. Parts, to run side by side:
 //   looks [1/3]   each look against its saved picture, and what it may not touch; or a part of them
 //   looks DIR     saves the pictures
@@ -941,6 +942,29 @@ static void test_people(const char *folder)
     test_room(card);
 }
 
+// The release SDK has no renderer. Build this sheet with libobs and ship it in the module.
+static void thumbnails(const char *file)
+{
+    open();
+    constexpr int columns = 8, side = face::tile;
+    constexpr int count = int(std::size(face::looks) + std::size(face::effects));
+    QImage sheet(columns * side, ((count + columns - 1) / columns) * side, QImage::Format_RGB32);
+    sheet.fill(Qt::black);
+    QPainter painter(&sheet);
+    int index = 0;
+    auto draw = [&](const face::Drawn &entry) {
+        auto image = face::thumbnail(face::design(face::Json::parse(entry.text), {}, {}, -1));
+        painter.drawImage(index % columns * side, index / columns * side, image);
+        ++index;
+    };
+    for (auto &look : face::looks)
+        draw(look);
+    for (auto &effect : face::effects)
+        draw(effect);
+    painter.end();
+    check(sheet.save(QString::fromUtf8(file)), "write gallery previews");
+}
+
 int main(int argc, char **argv)
 {
     std::string part = argc > 1 ? argv[1] : "";
@@ -959,7 +983,9 @@ int main(int argc, char **argv)
     if (part == "bench")
         return bench(argc - 2, argv + 2);
     Isolated obs(30);
-    if (part == "looks")
+    if (part == "thumbnails" && argc == 3)
+        thumbnails(argv[2]);
+    else if (part == "looks")
         test_looks(argc > 2 ? argv[2] : nullptr);
     else if (part == "life")
         test_life();

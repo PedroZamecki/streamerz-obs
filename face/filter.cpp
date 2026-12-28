@@ -8,6 +8,7 @@
 #include "inference.h"
 #include "looks.h"
 #include "preview.h"
+#include "thumbnail.h"
 #include "../src/memory.h"
 #include <obs-frontend-api.h>
 #include <obs-websocket-api.h>

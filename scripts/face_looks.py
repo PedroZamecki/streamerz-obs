@@ -61,3 +61,8 @@ if __name__ == '__main__':
     with (folder/'compute-text.h').open('w', encoding='utf-8', newline='\n') as header:
         jobs = (FACE/'compute.glsl').read_text(encoding='utf-8')
         header.write('#pragma once\nnamespace face {\nconstexpr char compute_text[] =\n'+text(jobs)+';\n}\n')
+    # Release builds only have the SDK. The sheet is made by face-test with a complete libobs.
+    with (folder/'thumbnails.h').open('w', encoding='utf-8', newline='\n') as header:
+        data = (FACE/'thumbnails.png').read_bytes()
+        header.write('#pragma once\nnamespace face {\ninline constexpr unsigned char thumbnails[] = {\n')
+        header.write(numbers(data)+'};\n}\n')
