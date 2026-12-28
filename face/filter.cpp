@@ -283,7 +283,7 @@ struct Filter {
             worn = now;
         const bool hidden = !obs_source_enabled(self) || !parent || !obs_source_showing(parent) || now > last + 500000000;
         const bool keep = !hidden && holds(now);
-        if ((worker || full) && (hidden || (layers.empty() && !events && (worker || !keep)))) {
+        if ((worker || full || colored || behind.active()) && (hidden || (layers.empty() && !events && (worker || !keep)))) {
             obs_enter_graphics();
             stop(keep);
             obs_leave_graphics();
@@ -648,11 +648,46 @@ struct Filter {
         auto &tone = effects.tone;
         auto &pass = effects.pass;
         auto &back = effects.back;
+        if (!hides && !back && behind.active())
+            behind.clear();
+        if (!follow && !holds(now) && worker) {
+            obs_queue_task(OBS_TASK_DESTROY, end, worker.release(), false);
+            capture.clear();
+            for (auto &one : answers)
+                one = {};
+            shown = {};
+            told.costUs = told.hz = told.faces = 0;
+        }
         const bool there = std::any_of(shown.begin(), shown.end(), [](auto &f) { return f.here.value > 0; });
         passed = !pass ? 0 : passed ? passed : now;
         if (!sample && !there && !tone && !pass && !depth && !back) {
             displayed = 0;
             return plain();
+        }
+        bool needsImage = false;
+        if (there)
+            for (auto &l : layers)
+                if (!l.look->bends.empty() || !l.look->paint[1].rgba.empty() || !l.look->paint[2].rgba.empty()) {
+                    needsImage = true;
+                    break;
+                }
+        if (!image && !hold && !keeps && !tone && !pass && !back && !needsImage) {
+            if (colored) {
+                gs_texrender_destroy(colored);
+                colored = nullptr;
+            }
+            if (layers.empty() && !events)
+                return plain();
+            if (!scene.ready()) {
+                fail(now);
+                return instead();
+            }
+            plain();
+            if (there) {
+                scene.update(layers, shown, dt);
+                scene.draw(nullptr, float(w), float(h), shown, layers, light);
+            }
+            return;
         }
         if (!image)
             image = render(full, w, h, [&] { plain(); });
@@ -665,27 +700,42 @@ struct Filter {
         if (hold)
             image = gs_texrender_get_texture(history[slot - 1]);
         auto raw = image;
-        if (tone || pass) {
+        const bool directTone = (tone || pass) && !back && !needsImage;
+        if ((tone || pass) && !directTone) {
             image = render(colored, w, h, [&] { scene.toned(raw, tone, pass, double(now - passed) * 1e-9); });
             if (!image) {
                 fail(now);
                 return instead();
             }
-        }
-        if (back) {
-            image = behind.draw(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0);
-            if (!image) {
-                fail(now);
-                return;
-            }
+        } else if (colored) {
+            gs_texrender_destroy(colored);
+            colored = nullptr;
         }
         if (there)
             scene.update(layers, shown, dt);
-        gs_blend_state_push();
-        if (back)
-            gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-        sprite(image, w, h);
-        gs_blend_state_pop();
+        if (back && !needsImage) {
+            if (!behind.draw_direct(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0)) {
+                fail(now);
+                return;
+            }
+        } else {
+            if (back) {
+                image = behind.draw(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0);
+                if (!image) {
+                    fail(now);
+                    return;
+                }
+            }
+            if (directTone) {
+                scene.toned(raw, tone, pass, double(now - passed) * 1e-9);
+            } else {
+                gs_blend_state_push();
+                if (back)
+                    gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+                sprite(image, w, h);
+                gs_blend_state_pop();
+            }
+        }
         if (there)
             scene.draw(image, float(w), float(h), shown, layers, light);
     }
