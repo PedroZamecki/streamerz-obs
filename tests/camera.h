@@ -252,9 +252,14 @@ static int hiccup()
         os_sleep_ms(10);
     check(shown_now == 1, "a picture before the look");
     check(says(ask(R"({"op":"set","quality":"glued","layers":[{"look":"cat"}]})"), "ready"), "attach to a still camera");
-    os_sleep_ms(300);
+    // Making the models takes a card a third of a second, or more.
     obs_enter_graphics();
     auto f = filter();
+    for (unsigned i = 0; f && !f->asked_at && i < 100; ++i) {
+        obs_leave_graphics();
+        os_sleep_ms(50);
+        obs_enter_graphics();
+    }
     check(f && !f->picture && f->asked_at && !f->told.delayMs, "a look on the picture that is there, and no delay for it");
     obs_leave_graphics();
     ask(R"({"op":"off"})");

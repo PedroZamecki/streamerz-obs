@@ -153,6 +153,7 @@ static void test_library()
     open();
     check(says(put("cat"), "ready"), "target for the dock");
     // Without audio libobs doesn't wait for its queue: the filter knows when its own work is done.
+    // On Windows os_sleep_ms(1) is no sleep at all.
     auto settled = [] {
         for (int i = 0; i < 5000; ++i) {
             {
@@ -160,7 +161,7 @@ static void test_library()
                 if (!filter()->pending)
                     return;
             }
-            os_sleep_ms(1);
+            os_sleep_ms(2);
         }
         check(false, "the queue ends");
     };
@@ -229,7 +230,7 @@ static void test_library()
                 if (!copy.pending)
                     break;
             }
-            os_sleep_ms(1);
+            os_sleep_ms(2);
         }
         obs_source_release(child);
         obs_source_release(loaded);
