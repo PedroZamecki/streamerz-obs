@@ -797,6 +797,9 @@ bool obs_module_load()
         delete f;
     };
     obs_register_source(&info);
+    // What a crash left of a design is put right, and deleted on OBS's own thread for that.
+    face::imported();
+    obs_queue_task(OBS_TASK_DESTROY, [](void *) { face::sweep(); }, nullptr, false);
     return true;
 }
 void obs_module_unload()

@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -50,6 +51,63 @@ struct Design {
     QImage image;
 };
 
+// Held while a design is read or its folder moves, so nobody sees half of one. Never taken to draw a picture.
+static std::mutex gallery_lock;
+
+static std::filesystem::path disk(const QString &path)
+{
+    return asset_path(path.toStdString());
+}
+
+// Out of the gallery at once. The files themselves go with the next sweep().
+static bool discard(const QString &folder, const std::string &key)
+{
+    return QDir().rename(folder, library() + "/.removed-" + QString::fromStdString(key) + "-" + QUuid::createUuid().toString(QUuid::Id128));
+}
+
+// Only what the add-on itself left in its own folder. A link is removed, what it points to is not.
+static void sweep()
+{
+    auto root = library();
+    if (root.isEmpty())
+        return;
+    std::error_code error;
+    std::vector<std::filesystem::path> gone;
+    for (auto it = std::filesystem::directory_iterator(disk(root), error); !error && it != std::filesystem::directory_iterator();
+         it.increment(error)) {
+        auto name = asset_name(it->path().filename());
+        if (name.rfind(".removed-", 0) == 0)
+            gone.push_back(it->path());
+        // What a crash left of an import. One that is still being written is younger.
+        else if (name.rfind(".import-", 0) == 0 && !it->is_symlink(error) &&
+                 QFileInfo(QString::fromStdString(asset_name(it->path()))).lastModified().secsTo(QDateTime::currentDateTime()) > 3600)
+            gone.push_back(it->path());
+    }
+    // One that is held open now goes another time.
+    for (auto &path : gone)
+        std::filesystem::remove_all(path, error);
+}
+
+// A crash between the two renames of an update: the old design comes back, or goes if the new one is there.
+// Under gallery_lock.
+static void settle()
+{
+    auto root = library();
+    if (root.isEmpty())
+        return;
+    for (auto &name : QDir(root).entryList({".old-obs_*"}, QDir::Dirs | QDir::Hidden | QDir::NoSymLinks)) {
+        // ".old-" before the id, "-" and 32 characters after it.
+        auto key = name.mid(5, name.size() - 38).toStdString();
+        if (!personal(key))
+            continue;
+        auto old = root + "/" + name, target = root + "/" + QString::fromStdString(key);
+        if (QFileInfo::exists(target))
+            discard(old, key);
+        else
+            QDir().rename(old, target);
+    }
+}
+
 static std::string contents(const QString &file, size_t limit)
 {
     if (QFileInfo(file).isSymLink())
@@ -92,6 +150,8 @@ static Library imported(bool preview = false)
     auto root = library();
     if (root.isEmpty())
         return result;
+    std::lock_guard guard(gallery_lock);
+    settle();
     for (auto &file : QDir(root).entryList({"obs_*"}, QDir::Dirs | QDir::NoSymLinks, QDir::Name)) {
         auto key = file.toStdString();
         try {
@@ -105,11 +165,41 @@ static Library imported(bool preview = false)
     return result;
 }
 
+// On disk when this returns: an update deletes the design it replaces.
 static void write_new(const QString &path, const char *data, size_t size)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(data, qint64(size)) != qint64(size) || !file.flush())
+    QSaveFile file(path);
+    if (QFileInfo::exists(path) || !file.open(QIODevice::WriteOnly) || file.write(data, qint64(size)) != qint64(size) || !file.commit())
         throw std::runtime_error("cannot write the gallery file");
+}
+
+// The staged folder takes the place of the design with its id, if there is one. Whatever fails, one of the two is there.
+static void install(const QString &stage, const std::string &key, bool effect)
+{
+    std::lock_guard guard(gallery_lock);
+    settle();
+    auto target = folder_for(key);
+    QString old;
+    if (QFileInfo::exists(target)) {
+        // A look doesn't turn into an effect: scenes and shortcuts name it for what it is. A damaged one is neither.
+        bool other = false;
+        try {
+            other = stored(key, false).effect != effect;
+        } catch (const std::exception &) {
+        }
+        if (other)
+            throw std::runtime_error("that name is taken");
+        old = library() + "/.old-" + QString::fromStdString(key) + "-" + QUuid::createUuid().toString(QUuid::Id128);
+        if (!QDir().rename(target, old))
+            throw std::runtime_error("cannot save the design, check its name and the folder");
+    }
+    if (!QDir().rename(stage, target)) {
+        if (!old.isEmpty())
+            QDir().rename(old, target);
+        throw std::runtime_error("cannot save the design, check its name and the folder");
+    }
+    if (!old.isEmpty())
+        discard(old, key);
 }
 
 // Validate the exact bytes being installed. A directory rename publishes the complete set at once.
@@ -140,9 +230,7 @@ static Design save_design(QString name, std::string text, const std::string &pat
         entry.key.pop_back();
     if (entry.key.size() == 4)
         entry.key += name.toUtf8().toHex().left(60).toStdString();
-    auto target = folder_for(entry.key);
-    if (QFileInfo::exists(target))
-        throw std::runtime_error("that name is taken");
+    folder_for(entry.key);
     if (!path.empty())
         text = contents(QString::fromStdString(path), 65536);
     if (!model.empty()) {
@@ -155,10 +243,6 @@ static Design save_design(QString name, std::string text, const std::string &pat
     auto json = Json::parse(text);
     if (!QDir().mkpath(library()))
         throw std::runtime_error("cannot create the gallery folder");
-    // What a crash left halfway. One that is still being written is younger.
-    for (auto &old : QDir(library()).entryInfoList({".import-*"}, QDir::Dirs | QDir::Hidden | QDir::NoSymLinks))
-        if (old.lastModified().secsTo(QDateTime::currentDateTime()) > 3600)
-            QDir(old.filePath()).removeRecursively();
     QTemporaryDir stage(library() + "/.import-XXXXXX");
     if (!stage.isValid())
         throw std::runtime_error("cannot create the design folder");
@@ -183,21 +267,24 @@ static Design save_design(QString name, std::string text, const std::string &pat
     auto look = design_file(source.toStdString());
     entry.effect = look.duration > 0;
     entry.image = thumbnail(std::move(look));
-    QFile file(stage.filePath("preview.png"));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || !entry.image.save(&file, "PNG") || !file.flush())
+    QSaveFile file(stage.filePath("preview.png"));
+    if (QFileInfo::exists(file.fileName()) || !file.open(QIODevice::WriteOnly) || !entry.image.save(&file, "PNG") || !file.commit())
         throw std::runtime_error("cannot save the preview");
-    file.close();
-    if (!QDir().rename(stage.path(), target))
-        throw std::runtime_error("cannot save the design, check its name and the folder");
+    install(stage.path(), entry.key, entry.effect);
     stage.setAutoRemove(false);
+    sweep();
     return entry;
 }
 
-// Keep unrelated files a person might have added. The folder can be recovered by hand.
+// Gone from the gallery at once, then from the disk. A crash in between leaves the rest to the next sweep.
 static void remove_design(const std::string &key)
 {
-    auto path = folder_for(key);
-    if (!QDir().rename(path, library() + "/.removed-" + QString::fromStdString(key) + "-" + QUuid::createUuid().toString(QUuid::Id128)))
-        throw std::runtime_error("cannot remove the design");
+    {
+        std::lock_guard guard(gallery_lock);
+        settle();
+        if (!discard(folder_for(key), key))
+            throw std::runtime_error("cannot remove the design");
+    }
+    sweep();
 }
 } // namespace face

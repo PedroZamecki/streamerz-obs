@@ -118,7 +118,10 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
             layer.look = plain;
             return true;
         }
+        // Not while an update or a removal moves its folder.
+        std::unique_lock<std::mutex> reading(gallery_lock, std::defer_lock);
         if (own) {
+            reading.lock();
             auto &key = look.empty() ? effect : look;
             path = (folder_for(key) + "/design.json").toStdString();
         } else if (!look.empty()) {
