@@ -130,6 +130,7 @@ obs_data_set_obj
 obs_data_set_string
 obs_enter_graphics
 obs_enum_canvases
+obs_enum_outputs
 obs_enum_hotkey_bindings
 obs_enum_hotkeys
 obs_enum_scenes
@@ -185,6 +186,13 @@ obs_render_canvas_texture_src_color_only
 obs_reset_audio2
 obs_reset_video
 obs_save_source
+obs_output_active
+obs_output_get_flags
+obs_output_get_name
+obs_output_get_ref
+obs_output_get_signal_handler
+obs_output_reconnecting
+obs_output_release
 obs_set_output_source
 obs_shutdown
 obs_source_async_unbuffered

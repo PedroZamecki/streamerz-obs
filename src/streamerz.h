@@ -6,7 +6,11 @@
 
 namespace streamerz {
 // What this build answers, so Streamerz can ask before it relies on a request.
-constexpr int VERSION = 4;
+constexpr int VERSION = 5;
+
+void output_events(void *vendor);
+void outputs(obs_data_t *, obs_data_t *out, void *);
+void outputs_stop();
 
 // One source profiling sample (profiler.cpp).
 void profile_begin(obs_data_t *in, obs_data_t *out, void *);

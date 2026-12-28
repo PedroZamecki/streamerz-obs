@@ -7,6 +7,7 @@ both sides.
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
 | `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on), `levels`, `verticalTransitions` and `films` (4 on) |
+| `outputs` | 5 | | `state`, `outputs` (service outputs only) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
@@ -341,3 +342,11 @@ come back with the scene. Check status if a reply is lost. Sending play again st
 Use `check` or `preview` with `requireEffect:true` and one layer such as `{"effect":"bonk"}`.
 Set `frameMs` to sample the motion at a particular time. The default shows the impact.
 See [One-shot effects](LOOKS.md#one-shot-effects) for files, models and keyframes.
+
+## Service outputs
+
+Each `outputs` row gives `outputName`, `outputActive` and `outputReconnecting` from libobs.
+The request listens for changes to those instances before reading them. The vendor events
+`output_started`, `output_stopped`, `output_reconnecting` and `output_reconnected` give the
+runtime `name`. Read again on OBS and plugin events too. Libobs has no global creation
+signal, so a new instance first appears on the next read. No settings or stream keys are read.
