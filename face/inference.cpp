@@ -14,12 +14,13 @@ namespace
 ncnn::Mat input(const uint8_t *rgba, int size, float scale, float offset)
 {
     ncnn::Mat out(size, size, 3);
-    for (int k = 0; k < 3; ++k) {
-        float *plane = out.channel(k);
-        for (int y = 0; y < size; ++y) {
-            auto row = rgba + size_t(y) * crop_size * 4 + k;
-            for (int x = 0; x < size; ++x)
-                *plane++ = row[x * 4] * scale + offset;
+    float *p0 = out.channel(0), *p1 = out.channel(1), *p2 = out.channel(2);
+    for (int y = 0; y < size; ++y) {
+        auto row = rgba + size_t(y) * crop_size * 4;
+        for (int x = 0; x < size; ++x, row += 4) {
+            *p0++ = row[0] * scale + offset;
+            *p1++ = row[1] * scale + offset;
+            *p2++ = row[2] * scale + offset;
         }
     }
     return out;
@@ -84,6 +85,7 @@ class Landmarker final : public Tracker
                 detector->start("v0", input(frame.pixels.data(), wide_size, 1 / 127.5f, -1)));
         }
         std::vector<Candidate> found;
+        const float wc = std::cos(frame.wide.angle) * frame.wide.side, ws = std::sin(frame.wide.angle) * frame.wide.side;
         for (int grid : {16, 8}) {
             const int each = grid == 16 ? 2 : 6;
             Numbers scores, boxes;
@@ -104,8 +106,8 @@ class Landmarker final : public Tracker
                     if (!(score > .4f))
                         continue;
                     auto at = [&](int k) { return boxes(unsigned(16 * a + k), unsigned(i)) / wide_size; };
-                    float x = (i % grid + .5f) / grid - .5f, y = (float(i / grid) + .5f) / grid - .5f;
-                    auto p = frame.wide.map(x + at(0), y + at(1));
+                    float u = (i % grid + .5f) / grid - .5f + at(0), v = (float(i / grid) + .5f) / grid - .5f + at(1);
+                    Point p{frame.wide.x + wc * u - ws * v, frame.wide.y + ws * u + wc * v, 0};
                     float side = 1.5f * frame.wide.side * std::max(at(2), at(3));
                     if (p.x < 0 || p.y < 0 || p.x >= frame.w || p.y >= frame.h || !(side >= 24 && side < 3 * frame.w))
                         continue;
@@ -154,10 +156,10 @@ class Landmarker final : public Tracker
             if (!(at.found[Found::presence * 4] > 0))
                 return false;
         }
+        const float cc = std::cos(crop.angle) * crop.side, cs = std::sin(crop.angle) * crop.side, inv = 1.f / crop_size;
         for (unsigned i = 0; i < points; ++i) {
-            auto coord = [&](int k) { return at(3 * i + unsigned(k), 0) / crop_size; };
-            auto p = crop.map(coord(0) - .5f, coord(1) - .5f);
-            p.z = -coord(2) * crop.side;
+            float u = at(3 * i, 0) * inv - .5f, v = at(3 * i + 1, 0) * inv - .5f;
+            Point p{crop.x + cc * u - cs * v, crop.y + cs * u + cc * v, -at(3 * i + 2, 0) * inv * crop.side};
             if (!std::isfinite(p.x + p.y + p.z))
                 return false;
             f.at[i] = p;
