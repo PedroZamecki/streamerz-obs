@@ -54,7 +54,8 @@ class Face(unittest.TestCase):
             self.assertNotRegex(source.read_text(encoding='utf-8'), r'(#include.*face/|streamerz[-_]face|face::)')
 
     def test_windows_can_find_what_it_uses_of_obs(self):
-        listed = {line.split()[0] for line in (ROOT/'src/obs.def').read_text(encoding='utf-8').splitlines() if line.strip()}
+        listed = {line.split()[0] for name in ('obs.def', 'obs-frontend-api.def')
+                  for line in (ROOT/'src'/name).read_text(encoding='utf-8').splitlines() if line.strip()}
         # Made in the headers of OBS, or by the module itself.
         inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set'
         used = set().union(*(re.findall(r'\b((?:os|gs|obs|audio_output|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
