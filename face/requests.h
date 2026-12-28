@@ -230,6 +230,8 @@ static void control(void *data, calldata_t *params)
             else
                 *old = l;
         }
+    if (request->op == "clear")
+        next.erase(std::remove_if(next.begin(), next.end(), [](auto &l) { return !l.started; }), next.end());
     if (request->op == "stop")
         next.erase(std::remove_if(next.begin(), next.end(), [](auto &l) { return l.started; }), next.end());
     if (request->op == "remove")
@@ -270,6 +272,7 @@ static void control(void *data, calldata_t *params)
         if (request->sync)
             f.microphone.set(request->mic);
         f.fresh = true;
+        refresh_gallery();
         save.due = !request->restore && lasting(f.wanted) != kept;
     }
     auto list = obs_data_array_create();
@@ -345,6 +348,7 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
         obs_data_set_string(item, "id", entry.key.c_str());
         obs_data_set_string(item, "name", entry.name.c_str());
         obs_data_set_string(item, "group", entry.group.c_str());
+        obs_data_set_string(item, "preview", (folder_for(entry.key) + "/preview.png").toUtf8().constData());
         if (entry.key == (entry.effect ? obs_data_get_string(in, "effect") : only))
             obs_data_set_string(item, "art", entry.text.c_str());
         obs_data_array_push_back(entry.effect ? shots : list, item);
@@ -389,6 +393,7 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         try {
             auto entry = save_design(QString::fromUtf8(obs_data_get_string(in, "name")), obs_data_get_string(in, "art"),
                                      obs_data_get_string(in, "design"), obs_data_get_string(in, "model"), obs_data_get_string(in, "on"));
+            gallery_changed();
             obs_data_set_string(out, "id", entry.key.c_str());
             obs_data_set_string(out, "kind", entry.effect ? "effect" : "look");
             return refuse("ready", "");

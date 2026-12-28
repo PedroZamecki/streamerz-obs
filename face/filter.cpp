@@ -18,12 +18,16 @@
 #endif
 
 OBS_DECLARE_MODULE()
+#include "lang.h"
 
 namespace face
 {
 constexpr char id[] = "streamerz_face", title[] = "Streamerz face filters";
 constexpr unsigned found_event = Count, lost_event = Count + 1, events_all = (1u << (Count + 2)) - 1, most_layers = 12;
 static obs_websocket_vendor vendor;
+static void refresh_gallery(bool reload = false);
+static void open_gallery(obs_source_t *source);
+static void close_gallery();
 static Factory factory = cpu_tracker;
 static bool on_card = true;
 // Tests move the time by hand, and tick when they draw.
@@ -38,6 +42,12 @@ static void (*emit)(const char *source, const char *what) = [](const char *sourc
     obs_websocket_vendor_emit_event(vendor, what, event);
     obs_data_release(event);
 };
+// A design came or went: the open dock and Streamerz read the list again.
+static void gallery_changed()
+{
+    refresh_gallery(true);
+    emit("", "gallery");
+}
 
 // What was asked for. Read by the graphics thread when it can, never waited for.
 struct Wanted {
@@ -70,7 +80,8 @@ struct Filter {
     obs_source_t *self;
     std::mutex lock;
     Wanted wanted;
-    bool fresh = false, pending = false, restoring = false;
+    bool fresh = false, restoring = false;
+    unsigned pending = 0;
     std::string error;
     Told told;
     // A filter that is only there to measure goes by itself. One that left the camera can't take a request any more.
@@ -683,6 +694,7 @@ struct Filter {
 #include "library.h"
 #include "requests.h"
 #include "standalone.h"
+#include "gallery.h"
 
 const char *obs_module_name()
 {
@@ -697,11 +709,12 @@ bool obs_module_load()
     info.output_flags = OBS_SOURCE_VIDEO;
     info.get_properties = face::properties;
     info.save = face::save_filter;
-    info.get_name = [](void *) -> const char * { return face::title; };
+    info.get_name = [](void *) -> const char * { return obs_module_text("Title"); };
     info.create = [](obs_data_t *settings, obs_source_t *s) -> void * {
         auto f = new face::Filter(s);
         proc_handler_add(obs_source_get_proc_handler(s), "void face_control(ptr request)", face::control, f);
         face::shortcuts(*f);
+        signal_handler_connect(obs_source_get_signal_handler(s), "enable", [](void *, calldata_t *) { face::refresh_gallery(); }, nullptr);
         if (obs_data_has_user_value(settings, "layers"))
             face::change(*f, "restore", settings);
         return f;
@@ -715,7 +728,11 @@ bool obs_module_load()
             static_cast<face::Filter *>(data)->tick();
     };
     info.video_render = [](void *data, gs_effect_t *) { static_cast<face::Filter *>(data)->draw(); };
-    info.filter_remove = [](void *data, obs_source_t *parent) { static_cast<face::Filter *>(data)->removed(parent); };
+    info.filter_add = [](void *, obs_source_t *) { face::refresh_gallery(); };
+    info.filter_remove = [](void *data, obs_source_t *parent) {
+        static_cast<face::Filter *>(data)->removed(parent);
+        face::refresh_gallery();
+    };
     info.destroy = [](void *data) {
         auto f = static_cast<face::Filter *>(data);
         obs_enter_graphics();
@@ -728,6 +745,7 @@ bool obs_module_load()
 }
 void obs_module_unload()
 {
+    face::close_gallery();
     obs_enter_graphics();
     face::stop_trying();
     face::Scene::forget();
@@ -735,6 +753,7 @@ void obs_module_unload()
 }
 void obs_module_post_load()
 {
+    face::register_gallery();
     face::vendor = obs_websocket_register_vendor("streamerz-face");
     if (!face::vendor || !obs_websocket_vendor_register_request(face::vendor, "filter", face::request, nullptr))
         blog(LOG_WARNING, "Streamerz face filters could not register with obs-websocket");

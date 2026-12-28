@@ -20,6 +20,8 @@ class Face(unittest.TestCase):
             # The mannequin is for previews only.
             if source.name not in ('dummy.h', 'preview.h'):
                 self.assertNotRegex(text, r'(#include.*dummy\.h|drawn::)', source.name)
+            if source.name == "gallery.h":
+                text = text.replace("QObject::connect(", "QObject::qt_signal(")
             if source.name == 'assets.h':
                 self.assertEqual(text.count('#include <fstream>'), 1)
                 self.assertIn('std::ifstream in(file, std::ios::binary)', text)
@@ -40,7 +42,7 @@ class Face(unittest.TestCase):
         self.assertEqual(text.count('"rgb"'), 1)
         self.assertLess(ask.index('"rgb"'), ask.index('obs_get_source_by_name'))
         self.assertIn('base64(rgb)', ask)
-        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'name', 'group', 'art'})
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'name', 'group', 'art', 'preview'})
         self.assertIn('fire &= events', text)
 
     def test_no_one_is_recognised(self):
@@ -60,6 +62,28 @@ class Face(unittest.TestCase):
         inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set'
         used = set().union(*(re.findall(r'\b((?:os|gs|obs|audio_output|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
         self.assertEqual([name for name in sorted(used - listed) if not re.fullmatch(inline, name)], [])
+
+    def test_gallery_has_previews_and_both_languages(self):
+        import struct
+        names = {p.stem for folder in ('looks', 'effects') for p in (ROOT/'face'/folder).glob('*.json')}
+        image = (ROOT/'face/thumbnails.png').read_bytes()
+        self.assertEqual(struct.unpack('>II', image[16:24]), (8*144, (len(names)+7)//8*144))
+        used = set(re.findall(r'\b(?:label|obs_module_text)\("([A-Za-z]+)"', ''.join(
+            (ROOT/'face'/name).read_text(encoding='utf-8') for name in ('gallery.h', 'standalone.h', 'filter.cpp'))))
+        for locale in ('en-US', 'pt-BR'):
+            ini = (ROOT/'face/locale'/f'{locale}.ini').read_text(encoding='utf-8')
+            keys = set(re.findall(r'^(\w+)=".+?"$', ini, re.M))
+            self.assertFalse((names | used) - keys)
+            self.assertNotRegex(ini, r'[\u2013\u2014]')
+        # Whatever can be wrong with a design is said in both.
+        said = set(re.findall(r'^why_\w+="(.+)"$', (ROOT/'face/locale/en-US.ini').read_text(encoding='utf-8'), re.M))
+        for source in ('library', 'thumbnail', 'assets', 'glb', 'json', 'look', 'design', 'shapes', 'animation', 'requests', 'standalone'):
+            text = (ROOT/'face'/f'{source}.h').read_text(encoding='utf-8')
+            reasons = {a + ('%1' if b else '') for a, b in re.findall(r'runtime_error\("([^"]+)"( \+)?', text)} - {'line %1'}
+            reasons |= {w for pair in re.findall(r'why = (?:file\.empty\(\) \? )?"([^"]+)"(?: : "([^"]+)")?', text) for w in pair if w}
+            if source == 'glb':
+                reasons |= set(re.findall(r'need\([^;]*?"([^"]+)"\);', text))
+            self.assertEqual(reasons - said, set(), source)
 
     def test_every_look_is_its_file(self):
         names = {p.stem for p in (ROOT/'face/looks').glob('*.json')}

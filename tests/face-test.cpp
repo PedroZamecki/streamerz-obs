@@ -282,7 +282,7 @@ static void test_life()
     check(says(ask(R"({"op":"set","layers":[{"look":"cat"},{"look":"shades","seconds":9}],"faces":2})"), "ready"), "wear two looks");
     {
         auto props = obs_source_properties(filter()->self);
-        check(obs_properties_get(props, "pick") && obs_properties_get(props, "add"), "controls in OBS");
+        check(obs_properties_get(props, "gallery") && obs_properties_get(props, "clear") && !obs_properties_get(props, "pick"), "controls in OBS");
         obs_properties_destroy(props);
         auto saved = obs_save_source(camera);
         obs_data_set_string(saved, "name", "Reloaded");

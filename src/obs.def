@@ -141,6 +141,7 @@ obs_get_frame_interval_ns
 obs_get_lagged_frames
 obs_get_main_canvas
 obs_get_proc_handler
+obs_get_signal_handler
 obs_get_source_by_name
 obs_get_source_by_uuid
 obs_get_total_frames
@@ -194,6 +195,7 @@ obs_source_get_private_settings
 obs_source_get_proc_handler
 obs_source_get_ref
 obs_source_get_settings
+obs_source_get_signal_handler
 obs_source_get_sync_offset
 obs_source_get_type
 obs_source_get_unversioned_id
@@ -235,6 +237,8 @@ os_sleepto_ns
 os_utf8_to_wcs_ptr
 proc_handler_add
 proc_handler_call
+signal_handler_connect
+signal_handler_disconnect
 source_profiler_enable
 source_profiler_get_result
 source_profiler_gpu_enable

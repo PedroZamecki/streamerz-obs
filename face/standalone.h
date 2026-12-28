@@ -29,7 +29,8 @@ static void save_filter(void *data, obs_data_t *settings)
 }
 
 // Geometry and files are prepared on OBS's existing queue, away from the UI
-// and render callbacks. Keep a single pending job per filter.
+// and render callbacks. A few quick clicks wait their turn.
+constexpr unsigned most_waiting = 8;
 struct Change {
     obs_source_t *source;
     Filter *filter;
@@ -51,15 +52,20 @@ static void apply_change(void *data)
     auto out = obs_data_create();
     Request call;
     call.out = out;
-    call.op = cmd == "restore" || cmd == "clear" ? "set" : cmd;
-    std::string why;
+    call.op = cmd == "restore" ? "set" : cmd;
+    std::string why, skipped;
     if (cmd == "restore") {
         auto list = obs_data_get_array(in, "layers");
         if (obs_data_array_count(list) > most_layers)
             why = "too many looks at once";
         for (size_t i = 0; why.empty() && i < obs_data_array_count(list); ++i) {
             auto layer = obs_data_array_item(list, i);
-            read_layer(layer, call.layers.emplace_back(), why);
+            std::string error;
+            if (!read_layer(layer, call.layers.emplace_back(), error)) {
+                call.layers.pop_back();
+                if (skipped.empty())
+                    skipped = error;
+            }
             obs_data_release(layer);
         }
         obs_data_array_release(list);
@@ -74,11 +80,14 @@ static void apply_change(void *data)
             if (!strcmp(qualities[i], obs_data_get_string(in, "quality")))
                 call.quality = int(i);
         call.restore = true;
-    } else if (cmd == "remove") {
-        call.key = obs_data_get_string(in, "removeKey");
+    } else if (cmd.rfind("remove.", 0) == 0) {
+        call.op = "remove";
+        call.key = cmd.substr(7);
     } else if (cmd.rfind("play.", 0) == 0 || cmd == "play") {
         auto layer = obs_data_create();
-        if (cmd == "play")
+        if (cmd == "play" && *obs_data_get_string(in, "lastEffect"))
+            obs_data_set_string(layer, "effect", obs_data_get_string(in, "lastEffect"));
+        else if (cmd == "play")
             obs_data_set_string(layer, "design", obs_data_get_string(in, "effectFile"));
         else
             obs_data_set_string(layer, "effect", cmd.c_str() + 5);
@@ -88,20 +97,26 @@ static void apply_change(void *data)
         obs_data_release(layer);
     } else if (cmd != "clear" && cmd != "stop") {
         auto layer = obs_data_create();
-        auto &all = gallery();
-        std::string name = obs_data_get_string(in, "pick");
+        std::string name;
+        call.op = "add";
         if (cmd == "next" || cmd == "previous") {
+            std::vector<std::string> all;
+            for (auto &entry : looks)
+                all.emplace_back(entry.id);
+            for (auto &entry : imported().items)
+                if (!entry.effect)
+                    all.push_back(entry.key);
             std::lock_guard guard(f.lock);
             auto &layers = f.wanted.layers;
-            auto it = std::find_if(all.begin(), all.end(), [&](auto &v) {
-                return !layers.empty() && v.first == layers.front().look->id;
-            });
+            auto it = layers.empty() ? all.end() : std::find(all.begin(), all.end(), layers.front().look->id);
             auto index = it == all.end() ? (cmd == "next" ? 0 : all.size()-1)
                 : (it - all.begin() + (cmd == "next" ? 1 : all.size()-1)) % all.size();
-            name = all[index].first;
-            call.op = "set";
+            name = all[index];
+            call.op = "next";
+        } else {
+            name = cmd.substr(5);
         }
-        obs_data_set_string(layer, "look", name.empty() ? all.front().first.c_str() : name.c_str());
+        obs_data_set_string(layer, "look", name.c_str());
         read_layer(layer, call.layers.emplace_back(), why);
         obs_data_release(layer);
     }
@@ -113,24 +128,29 @@ static void apply_change(void *data)
         why = obs_data_get_string(out, "why");
     }
     obs_data_release(out);
+    if (why.empty())
+        why = skipped;
     {
         std::lock_guard guard(f.lock);
-        f.restoring = f.pending = false;
+        if (cmd == "restore")
+            f.restoring = false;
+        --f.pending;
         f.error = why;
     }
     if (!why.empty())
         blog(LOG_WARNING, "Streamerz face filters: %s", why.c_str());
     obs_source_update_properties(job->source);
+    refresh_gallery();
 }
 
 static void change(Filter &f, const char *command, obs_data_t *saved = nullptr)
 {
     {
         std::lock_guard guard(f.lock);
-        if (f.pending || f.leaving)
+        if (f.pending >= most_waiting || f.leaving)
             return;
-        f.pending = true;
-        f.restoring = saved != nullptr;
+        ++f.pending;
+        f.restoring |= saved != nullptr;
     }
     auto settings = obs_data_create();
     auto current = obs_source_get_settings(f.self);
@@ -155,51 +175,42 @@ static void shortcuts(Filter &f)
     auto bind = [&](const char *name, const char *label) {
         obs_hotkey_register_source(f.self, (std::string("streamerz.face.") + name).c_str(), label, key, &f);
     };
-    bind("toggle", "Streamerz: toggle face filters");
-    bind("next", "Streamerz: next look");
-    bind("previous", "Streamerz: previous look");
-    for (auto &entry : effects)
-        bind((std::string("play.") + entry.id).c_str(), (std::string("Streamerz: play ") + entry.id).c_str());
-    bind("play", "Streamerz: play custom effect");
-    bind("stop", "Streamerz: stop effect");
+    bind("toggle", obs_module_text("Toggle"));
+    bind("next", obs_module_text("Next"));
+    bind("previous", obs_module_text("Previous"));
+    for (auto &entry : effects) {
+        auto label = QString::fromUtf8(obs_module_text("Play")).arg(QString::fromUtf8(obs_module_text(entry.id)));
+        bind((std::string("play.") + entry.id).c_str(), label.toUtf8().constData());
+    }
+    bind("play", obs_module_text("Custom"));
+    bind("stop", obs_module_text("End"));
 }
 
 static obs_properties_t *properties(void *data)
 {
     auto props = obs_properties_create();
-    auto &all = gallery();
-    auto list = [&](const char *key, const char *label) {
-        return obs_properties_add_list(props, key, label, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    };
-    auto pick = list("pick", "Look");
-    for (auto &entry : all)
-        obs_property_list_add_string(pick, entry.first.c_str(), entry.first.c_str());
     auto button = [&](const char *name, const char *label) {
-        obs_properties_add_button2(props, name, label, [](obs_properties_t *, obs_property_t *p, void *context) {
-            if (context)
-                change(*static_cast<Filter *>(context), obs_property_name(p));
+        obs_properties_add_button2(props, name, obs_module_text(label), [](obs_properties_t *, obs_property_t *p, void *context) {
+            if (context) {
+                auto &filter = *static_cast<Filter *>(context);
+                auto command = obs_property_name(p);
+                if (!strcmp(command, "gallery"))
+                    open_gallery(filter.self);
+                else
+                    change(filter, command);
+            }
             return false;
         }, data);
     };
-    button("set", "Wear only this look");
-    button("add", "Add layer");
-    auto remove = list("removeKey", "Layers");
+    button("gallery", "Open");
+    button("clear", "Clear");
+    button("stop", "Stop");
     if (data) {
         auto &f = *static_cast<Filter *>(data);
         std::lock_guard guard(f.lock);
-        for (auto &l : f.wanted.layers)
-            if (!l.end)
-                obs_property_list_add_string(remove, l.key.c_str(), l.key.c_str());
         if (!f.error.empty())
-            obs_properties_add_text(props, "error", f.error.c_str(), OBS_TEXT_INFO);
+            obs_properties_add_text(props, "error", explained(f.error).toUtf8().constData(), OBS_TEXT_INFO);
     }
-    button("remove", "Remove selected layer");
-    button("clear", "Clear all layers");
-    for (auto &entry : effects)
-        button((std::string("play.") + entry.id).c_str(), (std::string("Play ") + entry.id).c_str());
-    obs_properties_add_path(props, "effectFile", "Custom effect", OBS_PATH_FILE, "Effect (*.json)", nullptr);
-    button("play", "Play custom effect");
-    button("stop", "Stop effect");
     return props;
 }
 } // namespace face

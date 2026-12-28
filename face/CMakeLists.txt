@@ -16,10 +16,10 @@ add_custom_command(OUTPUT "${made}/weights.h" "${made}/mesh.h"
 add_custom_command(OUTPUT "${made}/people.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${STREAMERZ_FACE_MODELS}/selfie_segmenter_landscape.tflite" "${made}/people.h"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
-add_custom_command(OUTPUT "${made}/thumbnails.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h"
+add_custom_command(OUTPUT "${made}/messages.h" "${made}/thumbnails.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" "${made}"
-  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect dummy.bin thumbnails.png compute.glsl ${looks} VERBATIM)
-add_custom_target(face-made DEPENDS "${made}/thumbnails.h" "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h")
+  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect dummy.bin locale/en-US.ini locale/pt-BR.ini thumbnails.png compute.glsl ${looks} VERBATIM)
+add_custom_target(face-made DEPENDS "${made}/messages.h" "${made}/thumbnails.h" "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h")
 
 add_library(face-inference STATIC inference.cpp texture.cpp)
 target_include_directories(face-inference SYSTEM PRIVATE "${STREAMERZ_FACE_MODELS}/../ncnn/src")

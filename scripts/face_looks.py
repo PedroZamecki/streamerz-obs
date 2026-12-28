@@ -66,3 +66,16 @@ if __name__ == '__main__':
         data = (FACE/'thumbnails.png').read_bytes()
         header.write('#pragma once\nnamespace face {\ninline constexpr unsigned char thumbnails[] = {\n')
         header.write(numbers(data)+'};\n}\n')
+    # The installer distributes just the binary, including the two OBS locales.
+    def messages(locale):
+        lines = (FACE/'locale'/f'{locale}.ini').read_text(encoding='utf-8').splitlines()
+        return {key: json.loads(value) for key, value in (line.split('=', 1) for line in lines)}
+
+    en, pt = messages('en-US'), messages('pt-BR')
+    if en.keys() != pt.keys():
+        raise SystemExit('missing face filter translations')
+    with (folder/'messages.h').open('w', encoding='utf-8', newline='\n') as header:
+        header.write('#pragma once\nnamespace face {\nstruct Message { const char *key, *en, *pt; };\nconstexpr Message messages[] = {\n')
+        for key in en:
+            header.write('{' + ', '.join(json.dumps(s, ensure_ascii=False) for s in (key, en[key], pt[key])) + '},\n')
+        header.write('};\n}\n')

@@ -2,6 +2,7 @@
 // Only author files and a preview of the mannequin belong here. No camera or filter is needed.
 #pragma once
 #include "thumbnail.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
@@ -53,6 +54,8 @@ static std::string contents(const QString &file, size_t limit)
 {
     if (QFileInfo(file).isSymLink())
         throw std::runtime_error("use a file inside the gallery");
+    if (!QFileInfo(file).isFile())
+        throw std::runtime_error("missing file " + QFileInfo(file).fileName().toStdString());
     auto data = asset_bytes(file.toStdString(), limit);
     return {data.begin(), data.end()};
 }
@@ -79,6 +82,7 @@ static Design stored(const std::string &key, bool preview)
 
 struct Library {
     std::vector<Design> items;
+    std::vector<std::string> broken;
     std::string error;
 };
 
@@ -93,6 +97,7 @@ static Library imported(bool preview = false)
         try {
             result.items.push_back(stored(key, preview));
         } catch (const std::exception &error) {
+            result.broken.push_back(key);
             if (result.error.empty())
                 result.error = key + ": " + error.what();
         }
@@ -119,7 +124,11 @@ static Design save_design(QString name, std::string text, const std::string &pat
     Design entry;
     entry.name = name.toStdString();
     entry.key = "obs_";
-    for (auto c : name.toLower().toUtf8()) {
+    // "João" is joao: an accent goes, its letter stays.
+    for (auto letter : name.toLower().normalized(QString::NormalizationForm_D)) {
+        if (letter.isMark())
+            continue;
+        auto c = letter.toLatin1();
         if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
             entry.key += c;
         else if (entry.key.back() != '_')
@@ -127,6 +136,8 @@ static Design save_design(QString name, std::string text, const std::string &pat
         if (entry.key.size() == 64)
             break;
     }
+    while (entry.key.size() > 4 && entry.key.back() == '_')
+        entry.key.pop_back();
     if (entry.key.size() == 4)
         entry.key += name.toUtf8().toHex().left(60).toStdString();
     auto target = folder_for(entry.key);
@@ -144,6 +155,10 @@ static Design save_design(QString name, std::string text, const std::string &pat
     auto json = Json::parse(text);
     if (!QDir().mkpath(library()))
         throw std::runtime_error("cannot create the gallery folder");
+    // What a crash left halfway. One that is still being written is younger.
+    for (auto &old : QDir(library()).entryInfoList({".import-*"}, QDir::Dirs | QDir::Hidden | QDir::NoSymLinks))
+        if (old.lastModified().secsTo(QDateTime::currentDateTime()) > 3600)
+            QDir(old.filePath()).removeRecursively();
     QTemporaryDir stage(library() + "/.import-XXXXXX");
     if (!stage.isValid())
         throw std::runtime_error("cannot create the design folder");
