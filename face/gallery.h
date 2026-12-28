@@ -36,6 +36,9 @@ class CardPainter final : public QStyledItemDelegate
     using QStyledItemDelegate::QStyledItemDelegate;
     void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
+        // Qt also paints the ones a search or the other tab hides, with an empty place.
+        if (option.rect.width() < 40)
+            return;
         p->save();
         p->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         QRect box = option.rect.adjusted(4, 4, -4, -4);
