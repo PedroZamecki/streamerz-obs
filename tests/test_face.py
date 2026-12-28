@@ -31,7 +31,7 @@ class Face(unittest.TestCase):
         text = ''.join((ROOT/'face'/name).read_text(encoding='utf-8') for name in ('filter.cpp', 'requests.h'))
         self.assertEqual(re.findall(r'obs_data_set_\w+\(event, "(\w+)"', text), ['source'])
         self.assertEqual(set(re.findall(r'obs_data_set_\w+\((?:request->)?out, "(\w+)"', text)),
-                         {'state', 'why', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'ageMs', 'ageKnown', 'cameraFps', 'effects', 'standalone', 'maxFaces', 'cameraTiming', 'caughtMs', 'late', 'mic', 'obsFps', 'faces', 'pictures', 'exact', 'size', 'rgb'})
+                         {'state', 'why', 'id', 'kind', 'layers', 'looks', 'workerUs', 'rate', 'quality', 'delayMs', 'ageMs', 'ageKnown', 'cameraFps', 'effects', 'standalone', 'maxFaces', 'cameraTiming', 'caughtMs', 'late', 'mic', 'obsFps', 'faces', 'pictures', 'exact', 'size', 'rgb'})
         # The one picture in an answer is of the mannequin: what makes it can't reach a source of OBS, and an
         # answer with it is given before any camera is looked for.
         shot = (ROOT/'face/preview.h').read_text(encoding='utf-8')
@@ -40,7 +40,7 @@ class Face(unittest.TestCase):
         self.assertEqual(text.count('"rgb"'), 1)
         self.assertLess(ask.index('"rgb"'), ask.index('obs_get_source_by_name'))
         self.assertIn('base64(rgb)', ask)
-        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'group', 'art'})
+        self.assertEqual(set(re.findall(r'obs_data_set_\w+\(item, "(\w+)"', text)), {'key', 'left', 'id', 'name', 'group', 'art'})
         self.assertIn('fire &= events', text)
 
     def test_no_one_is_recognised(self):

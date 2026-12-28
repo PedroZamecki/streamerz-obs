@@ -53,7 +53,12 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
     std::string path = obs_data_get_string(in, "design");
     layer.key = obs_data_get_string(in, "key");
     std::string effect = obs_data_get_string(in, "effect");
-    if (!effect.empty()) {
+    const bool own = personal(effect) || personal(look);
+    if (own && (!effect.empty() + !look.empty() + !path.empty() + !art.empty() != 1)) {
+        why = "choose just one gallery item";
+        return false;
+    }
+    if (!effect.empty() && !own) {
         if (!art.empty() || !path.empty()) {
             why = "choose either an effect or a design";
             return false;
@@ -66,7 +71,8 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
             return false;
         }
     }
-    if (look.empty() + art.empty() + picture.empty() + file.empty() + model.empty() + path.empty() != 5 || layer.key.size() > 64 || art.size() > 65536) {
+    const int inputs = !look.empty() + !art.empty() + personal(effect) + !picture.empty() + !file.empty() + !model.empty() + !path.empty();
+    if (inputs != 1 || layer.key.size() > 64 || art.size() > 65536) {
         why = "give one of look, art, model, design, picture or file";
         return false;
     }
@@ -112,7 +118,10 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
             layer.look = plain;
             return true;
         }
-        if (!look.empty()) {
+        if (own) {
+            auto &key = look.empty() ? effect : look;
+            path = (folder_for(key) + "/design.json").toStdString();
+        } else if (!look.empty()) {
             for (auto &[name, text] : gallery())
                 if (name == look)
                     art = text;
@@ -131,8 +140,14 @@ static bool read_layer(obs_data_t *in, Layer &layer, std::string &why)
                 throw std::runtime_error("give at most 4096 bytes of values");
             values = Json::parse(text);
         }
-        layer.look = std::make_shared<Look>(path.empty() ? design(Json::parse(art), {}, values, layer.options.dye)
+        auto chosen = std::make_shared<Look>(path.empty() ? design(Json::parse(art), {}, values, layer.options.dye)
                                                          : design_file(path, values, layer.options.dye));
+        if (own) {
+            if ((chosen->duration > 0) != !effect.empty())
+                throw std::runtime_error("use look for a lasting design and effect for a timed one");
+            chosen->id = look.empty() ? effect : look;
+        }
+        layer.look = std::move(chosen);
         if (layer.look->duration) {
             long long speed;
             if (!number(in, "speed", 100, 25, 400, speed))
@@ -322,6 +337,21 @@ static void list_looks(obs_data_t *in, obs_data_t *out)
         obs_data_array_push_back(shots, item);
         obs_data_release(item);
     }
+    auto saved = imported();
+    for (auto &entry : saved.items) {
+        if (!entry.effect && !only.empty() && only != entry.key)
+            continue;
+        auto item = obs_data_create();
+        obs_data_set_string(item, "id", entry.key.c_str());
+        obs_data_set_string(item, "name", entry.name.c_str());
+        obs_data_set_string(item, "group", entry.group.c_str());
+        if (entry.key == (entry.effect ? obs_data_get_string(in, "effect") : only))
+            obs_data_set_string(item, "art", entry.text.c_str());
+        obs_data_array_push_back(entry.effect ? shots : list, item);
+        obs_data_release(item);
+    }
+    if (!saved.error.empty())
+        obs_data_set_string(out, "why", saved.error.c_str());
     obs_data_set_array(out, "effects", shots);
     obs_data_array_release(shots);
     obs_data_set_bool(out, "standalone", true);
@@ -355,6 +385,17 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
     };
     if (call.op == "looks")
         return list_looks(in, out);
+    if (call.op == "save_design") {
+        try {
+            auto entry = save_design(QString::fromUtf8(obs_data_get_string(in, "name")), obs_data_get_string(in, "art"),
+                                     obs_data_get_string(in, "design"), obs_data_get_string(in, "model"), obs_data_get_string(in, "on"));
+            obs_data_set_string(out, "id", entry.key.c_str());
+            obs_data_set_string(out, "kind", entry.effect ? "effect" : "look");
+            return refuse("ready", "");
+        } catch (const std::exception &error) {
+            return refuse("invalid", error.what());
+        }
+    }
     if (call.op == "play") {
         std::string why;
         if (!read_layer(in, call.layers.emplace_back(), why))
@@ -444,6 +485,9 @@ static void request(obs_data_t *in, obs_data_t *out, void *)
         for (auto &[name, text] : gallery())
             if (group.empty() || Json::parse(text)["group"].text == group)
                 names.push_back(name);
+        for (auto &entry : imported().items)
+            if (!entry.effect && (group.empty() || entry.group == group))
+                names.push_back(entry.key);
         if (names.empty())
             return refuse("invalid", "unknown look group");
         auto query = obs_data_create(), answer = obs_data_create();

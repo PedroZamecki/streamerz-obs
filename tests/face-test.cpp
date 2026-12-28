@@ -692,6 +692,7 @@ static void test_long(unsigned pictures)
 
 #include "bench.h"
 #include "author.h"
+#include "library-test.h"
 #include "latency.h"
 #include "camera.h"
 #include "clip.h"
@@ -987,6 +988,8 @@ int main(int argc, char **argv)
         thumbnails(argv[2]);
     else if (part == "looks")
         test_looks(argc > 2 ? argv[2] : nullptr);
+    else if (part == "library")
+        test_library();
     else if (part == "life")
         test_life();
     else if (part == "effects")

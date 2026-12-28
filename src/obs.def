@@ -151,6 +151,7 @@ obs_hotkey_register_source
 obs_is_source_configurable
 obs_leave_graphics
 obs_load_source
+obs_module_get_config_path
 obs_obj_get_data
 obs_properties_add_button2
 obs_properties_add_list

@@ -680,6 +680,7 @@ struct Filter {
 };
 } // namespace face
 
+#include "library.h"
 #include "requests.h"
 #include "standalone.h"
 
