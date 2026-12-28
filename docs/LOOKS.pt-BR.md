@@ -16,15 +16,19 @@ abre um arquivo nem executa nada. Um que não está certo é recusado com o moti
 ## Importar no OBS
 
 Clique em **Importar** na Galeria do Streamerz. Escolha um arquivo JSON com as imagens ou modelos ao lado,
-ou escolha um GLB e uma posição, como Olhos ou Testa. Use um nome único. A galeria
+ou escolha um GLB e uma posição, como Olhos ou Testa. O nome forma o id do desenho. Um nome novo
+adiciona um desenho; o nome de um que você já importou o atualiza, com a prévia, e mantém o atalho
+dele. Se os arquivos novos forem recusados, o desenho antigo fica. Um visual e um efeito não podem tomar
+o nome um do outro. Um desenho em uso continua na versão antiga até você tirá-lo e usá-lo de novo.
+A galeria
 desenha uma prévia num manequim antes de adicionar o desenho. JSON com `effect.duration` vai para
 Efeitos. Todos os outros desenhos, inclusive um GLB sozinho, vão para Visuais.
 
 O OBS copia o desenho, os arquivos que ele usa e uma prévia pequena para
 `plugin_config/streamerz-face/gallery` dentro da pasta de configurações dele. Você pode mover os originais.
 **Abrir pasta** mostra as cópias. Clique com o botão direito numa imagem importada ou use **Remover da galeria** para tirá-la
-da galeria. Antes, tire o visual de todas as fontes. O OBS guarda um backup escondido que começa
-com `.removed-`, caso você queira importar de novo.
+da galeria. Antes, tire o visual de todas as fontes. Isso apaga a cópia da galeria, então guarde
+os originais para importar de novo.
 
 Para um desenho salvo no Streamerz, use `obs_face` com `op: save_design` e `look: own:NAME`.
 Use o id devolvido com `add` para um visual ou `play` para um efeito.

@@ -207,9 +207,10 @@ Isso não precisa de fonte. Informe um caminho absoluto de um JSON local em `des
 ou um caminho GLB absoluto em `model`. A posição padrão de um GLB é `eyes`. Os limites são 64 KiB de JSON
 e 8 MiB por arquivo. Arquivos citados por um desenho JSON ficam ao lado dele. Um art inline pode usar
 os recursos embutidos. A resposta para o exemplo é `{"state":"ready","id":"obs_gold","kind":"look"}`.
-Um desenho com `effect.duration` devolve `kind: "effect"`. Um desenho inválido ou um nome repetido
-devolve `invalid` e um motivo. Nada é sobrescrito. Depois de uma resposta perdida, confira `looks` pelo
-nome antes de tentar de novo. Remova as importações no painel do OBS.
+Um desenho com `effect.duration` devolve `kind: "effect"`. Um nome cujo id já está na galeria
+atualiza aquele desenho e a prévia dele. Um desenho inválido, ou um visual com o id de um efeito ou o
+contrário, devolve `invalid` e um motivo, e o desenho antigo fica como estava. Depois de uma resposta
+perdida, o mesmo pedido pode ser enviado de novo. Remova as importações no painel do OBS.
 
 Com `replaceGroup: true`, adicionar uma camada que fica tira as camadas que ficam do mesmo grupo.
 Sem isso, o comportamento original, baseado em key, não muda.

@@ -17,14 +17,17 @@ Não é preciso nem o Streamerz nem uma conexão WebSocket.
   os visuais sem interromper o efeito.
 - **Importar** aceita um visual JSON, um efeito JSON ou um modelo GLB. [Criar o seu](LOOKS.pt-BR.md#importar-no-obs)
   explica os arquivos. **Abrir pasta** mostra as cópias locais.
-- Em Configurações do OBS, Atalhos, procure por Streamerz. Próximo e anterior incluem os visuais importados. O atalho
+- Em Configurações do OBS, Atalhos, procure por Streamerz. Cada efeito tem um atalho próprio, os importados
+  também: ele chega com a importação, sai quando o efeito é removido e mantém as teclas quando o efeito
+  é importado de novo ou o OBS reinicia. Próximo e anterior incluem os visuais importados. O atalho
   de efeito personalizado toca o último efeito importado que você tocou pelo painel naquele filtro. Um atalho
   configurado com um arquivo numa versão anterior continua usando aquele arquivo até você escolher um efeito novo.
 
 O painel fechado não guarda imagens, lista de fontes nem temporizador. Um painel aberto escuta as mudanças e acorda
 uma vez quando uma camada com tempo expira. Importações e a leitura da galeria rodam na fila de trabalho do OBS. O OBS salva
 só as camadas que ficam. Uma importação estragada é nomeada com o que há de errado, pode ser removida no mesmo menu
-e não mexe nas outras. O que uma falha deixou de uma importação é limpo pela próxima.
+e não mexe nas outras. O que uma falha deixou de uma importação, atualização ou remoção é acertado quando
+o OBS inicia de novo.
 
 ## Como funciona
 

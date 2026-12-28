@@ -207,9 +207,10 @@ This needs no source. Give one absolute local JSON path in `design`, a JSON stri
 or an absolute GLB path in `model`. The default GLB anchor is `eyes`. Limits are 64 KiB of JSON
 and 8 MiB per asset. Files referenced by a JSON design live beside it. Inline art can use
 built-in assets. The reply for the example is `{"state":"ready","id":"obs_gold","kind":"look"}`.
-A design with `effect.duration` returns `kind: "effect"`. An invalid design or name collision
-returns `invalid` and a reason. Nothing is overwritten. After a lost reply check `looks` by
-name before trying again. Remove imports in the OBS dock.
+A design with `effect.duration` returns `kind: "effect"`. A name whose id is already in the gallery
+updates that design and its preview. An invalid design, or a look under the id of an effect or the
+other way around, returns `invalid` and a reason, and the old design stays as it was. After a lost
+reply the same request can be sent again. Remove imports in the OBS dock.
 
 With `replaceGroup: true`, adding a lasting layer takes off lasting layers of the same group.
 Without it the original key-based behaviour is unchanged.

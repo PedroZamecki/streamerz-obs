@@ -17,14 +17,17 @@ Neither Streamerz nor a WebSocket connection is needed.
   the looks off without interrupting the effect.
 - **Import** accepts a JSON look, a JSON effect or a GLB model. [Make your own](LOOKS.md#import-in-obs)
   explains the files. **Folder** shows the local copies.
-- In OBS Settings, Hotkeys, search for Streamerz. Next and previous include imported looks. The custom
+- In OBS Settings, Hotkeys, search for Streamerz. Each effect has a shortcut of its own, the imported
+  ones too: it comes with the import, goes when the effect is removed, and keeps its keys when the effect
+  is imported again or OBS restarts. Next and previous include imported looks. The custom
   effect shortcut plays the last imported effect you played from the dock on that filter. A shortcut
   set up with a file in an earlier version still uses that file until you pick a new effect.
 
 The closed dock keeps no pictures, source list or timer. An open dock listens for changes and wakes
 once when a timed layer expires. Imports and reading the gallery run on the OBS work queue. OBS saves
 only lasting layers. A damaged import is named with what is wrong, can be removed from the same menu,
-and leaves the others alone. What a crash left of an import is cleared by the next one.
+and leaves the others alone. What a crash left of an import, an update or a removal is put right when
+OBS starts again.
 
 ## How it works
 
