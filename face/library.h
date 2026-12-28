@@ -19,13 +19,14 @@ static QString test_folder;
 static QString library()
 {
 #ifdef STREAMERZ_FACE_TEST
-    return test_folder;
+    auto dir = test_folder;
 #else
     auto path = obs_module_config_path("gallery");
     auto dir = QString::fromUtf8(path);
     bfree(path);
-    return dir;
 #endif
+    // A portable OBS says where it is from its own folder. Files are only read by their full path.
+    return dir.isEmpty() ? dir : QDir::cleanPath(QDir(dir).absolutePath());
 }
 
 static bool personal(const std::string &key)

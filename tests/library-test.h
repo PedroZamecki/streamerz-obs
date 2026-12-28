@@ -78,6 +78,12 @@ static void test_library()
     check(says(ask(R"({"op":"check","layers":[{"look":"obs_gold"},{"look":"obs_cat"},{"effect":"obs_cake"}]})"), "ready"), "use copies by id");
     check(says(ask(R"({"op":"check","layers":[{"look":"obs_cake"}]})"), "invalid"), "wrong kind");
     check(face::imported(true).items.size() == 3, "three thumbnails");
+    const auto full = face::test_folder;
+    face::test_folder = QDir().relativeFilePath(full);
+    check(QDir::isRelativePath(face::test_folder) && face::imported(true).items.size() == 3, "also in a portable OBS");
+    check(says(save("Portable", "face/looks/cat.json"), "obs_portable"), "import there");
+    face::remove_design("obs_portable");
+    face::test_folder = full;
     check(QDir().mkpath(temp.filePath("Câmera/obs_broken")), "simulate a partial import");
     auto saved = face::imported(true);
     check(saved.items.size() == 3 && saved.broken == std::vector<std::string>{"obs_broken"}, "a broken entry leaves the others alone");
