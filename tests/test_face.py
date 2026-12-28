@@ -58,9 +58,11 @@ class Face(unittest.TestCase):
     def test_windows_can_find_what_it_uses_of_obs(self):
         listed = {line.split()[0] for name in ('obs.def', 'obs-frontend-api.def')
                   for line in (ROOT/'src'/name).read_text(encoding='utf-8').splitlines() if line.strip()}
-        # Made in the headers of OBS, or by the module itself.
-        inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set'
-        used = set().union(*(re.findall(r'\b((?:os|gs|obs|audio_output|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE))
+        # Made in the headers of OBS, by the module itself, or only there on Linux.
+        inline = r'obs_module_\w+|obs_register_source|obs_websocket_\w+|gs_vbdata_create|vec[34]_set|vec4_zero|obs_set_nix_\w+'
+        # The test programs that Windows builds link with the same list.
+        tests = [p for p in (ROOT/'tests').iterdir() if p.suffix == '.h' or p.name in ('face-test.cpp', 'drawn-camera.cpp')]
+        used = set().union(*(re.findall(r'\b((?:os|gs|obs|audio_output|vec\d|matrix4)_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')) for p in CODE + tests))
         self.assertEqual([name for name in sorted(used - listed) if not re.fullmatch(inline, name)], [])
 
     def test_gallery_has_previews_and_both_languages(self):

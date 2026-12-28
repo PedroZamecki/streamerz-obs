@@ -130,6 +130,8 @@ obs_data_set_obj
 obs_data_set_string
 obs_enter_graphics
 obs_enum_canvases
+obs_enum_hotkey_bindings
+obs_enum_hotkeys
 obs_enum_scenes
 obs_enum_sources
 obs_filter_get_parent
@@ -147,9 +149,17 @@ obs_get_source_by_uuid
 obs_get_total_frames
 obs_get_video_frame_time
 obs_get_video_info
+obs_hotkey_binding_get_hotkey_id
+obs_hotkey_binding_get_key_combination
+obs_hotkey_enable_callback_rerouting
+obs_hotkey_get_description
 obs_hotkey_get_name
+obs_hotkey_get_registerer
+obs_hotkey_get_registerer_type
+obs_hotkey_load_bindings
 obs_hotkey_register_source
 obs_hotkey_set_description
+obs_hotkey_trigger_routed_callback
 obs_hotkey_unregister
 obs_is_source_configurable
 obs_leave_graphics
@@ -161,6 +171,8 @@ obs_properties_add_list
 obs_properties_add_path
 obs_properties_add_text
 obs_properties_create
+obs_properties_destroy
+obs_properties_get
 obs_property_list_add_string
 obs_property_name
 obs_queue_task
@@ -210,6 +222,7 @@ obs_source_is_scene
 obs_source_muted
 obs_source_output_audio
 obs_source_output_video
+obs_source_properties
 obs_source_release
 obs_source_remove
 obs_source_removed
