@@ -313,9 +313,39 @@ void finish(uint s, uint i, vec4 sum)
         sum += past;
     room[OUT + s * plane + i] = sum;
 }
+#ifdef NORM
 MAIN(64)
 {
-#ifdef NORM
+    uint r = OWN >> 4u, lane = OWN & 15u, row = SLICE * 4u + r;
+    float inv = 1.0 / float(IN_S * 4u);
+    float m = 0.0;
+    if (SIZE != 0u && row < IN_W)
+        for (uint k = lane; k < IN_S; k += 16u)
+            m += dot(room[IN + k * IN_W + row], vec4(1.0, 1.0, 1.0, 1.0));
+    s_part[OWN] = m;
+    WAIT;
+    if (SIZE != 0u && lane == 0u) {
+        float total = 0.0;
+        for (uint k = 0u; k < 16u; ++k)
+            total += s_part[r * 16u + k];
+        stats[r].x = total * inv;
+    }
+    WAIT;
+    float mean = stats[r].x, v2 = 0.0;
+    if (SIZE != 0u && row < IN_W)
+        for (uint k = lane; k < IN_S; k += 16u) {
+            vec4 d = room[IN + k * IN_W + row] - mean;
+            v2 += dot(d, d);
+        }
+    s_part[OWN] = v2;
+    WAIT;
+    if (SIZE != 0u && lane == 0u) {
+        float total = 0.0;
+        for (uint k = 0u; k < 16u; ++k)
+            total += s_part[r * 16u + k];
+        stats[r].y = 1.0 / sqrt(total * inv + toFloat(p[5].y));
+    }
+    WAIT;
     if (SIZE == 0u) {
         if (ID < OUT_W) {
             vec2 by = spread(ID);
@@ -324,62 +354,33 @@ MAIN(64)
                 room[OUT + s * OUT_W + ID] = v * fours(WEIGHTS + s) + fours(SLOPE + s);
             }
         }
-    } else {
-        uint r = OWN >> 4u, lane = OWN & 15u, row = SLICE * 4u + r;
-        float inv = 1.0 / float(IN_S * 4u);
-        float m = 0.0;
-        if (row < IN_W)
-            for (uint k = lane; k < IN_S; k += 16u)
-                m += dot(room[IN + k * IN_W + row], vec4(1.0, 1.0, 1.0, 1.0));
-        s_part[OWN] = m;
-        WAIT;
-        if (lane == 0u) {
-            float total = 0.0;
-            for (uint k = 0u; k < 16u; ++k)
-                total += s_part[r * 16u + k];
-            stats[r].x = total * inv;
-        }
-        WAIT;
-        float mean = stats[r].x, v2 = 0.0;
-        if (row < IN_W)
-            for (uint k = lane; k < IN_S; k += 16u) {
-                vec4 d = room[IN + k * IN_W + row] - mean;
-                v2 += dot(d, d);
-            }
-        s_part[OWN] = v2;
-        WAIT;
-        if (lane == 0u) {
-            float total = 0.0;
-            for (uint k = 0u; k < 16u; ++k)
-                total += s_part[r * 16u + k];
-            stats[r].y = 1.0 / sqrt(total * inv + toFloat(p[5].y));
-        }
-        WAIT;
-        if (ID < OUT_W) {
-            uint base = SLICE * 4u;
-            vec4 v = vec4(
-                base < IN_W ? (turned(base, ID) - stats[0].x) * stats[0].y : 0.0,
-                base + 1u < IN_W ? (turned(base + 1u, ID) - stats[1].x) * stats[1].y : 0.0,
-                base + 2u < IN_W ? (turned(base + 2u, ID) - stats[2].x) * stats[2].y : 0.0,
-                base + 3u < IN_W ? (turned(base + 3u, ID) - stats[3].x) * stats[3].y : 0.0);
-            float one = fours(WEIGHTS + ID / 4u)[ID % 4u], more = fours(SLOPE + ID / 4u)[ID % 4u];
-            room[OUT + SLICE * OUT_W + ID] = v * vec4(one, one, one, one) + vec4(more, more, more, more);
-        }
+    } else if (ID < OUT_W) {
+        uint base = SLICE * 4u;
+        vec4 v = vec4(
+            base < IN_W ? (turned(base, ID) - stats[0].x) * stats[0].y : 0.0,
+            base + 1u < IN_W ? (turned(base + 1u, ID) - stats[1].x) * stats[1].y : 0.0,
+            base + 2u < IN_W ? (turned(base + 2u, ID) - stats[2].x) * stats[2].y : 0.0,
+            base + 3u < IN_W ? (turned(base + 3u, ID) - stats[3].x) * stats[3].y : 0.0);
+        float one = fours(WEIGHTS + ID / 4u)[ID % 4u], more = fours(SLOPE + ID / 4u)[ID % 4u];
+        room[OUT + SLICE * OUT_W + ID] = v * vec4(one, one, one, one) + vec4(more, more, more, more);
     }
+}
 #else
+MAIN(64)
+{
     // A group shares its slice, so that it reads each weight once for all of its points.
     if (ID < OUT_W * OUT_H)
 #if defined(POINTS)
         finish(SLICE, ID, points(SLICE, ID));
-#elif defined(TURN)
-        finish(SLICE, ID, turn(SLICE, ID));
 #elif defined(RICH)
         finish(SLICE, ID, rich(SLICE, ID));
+#elif defined(TURN)
+        finish(SLICE, ID, turn(SLICE, ID));
 #elif defined(EACH) || defined(WIDE)
         finish(SLICE, ID, each(SLICE, ID));
 #else
         finish(SLICE, ID, around(SLICE, ID));
 #endif
-#endif
 }
+#endif
 #endif
