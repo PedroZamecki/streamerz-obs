@@ -84,6 +84,7 @@ struct Filter {
     unsigned pending = 0;
     std::string error;
     Told told;
+    std::vector<obs_hotkey_id> keys;
     // A filter that is only there to measure goes by itself. One that left the camera can't take a request any more.
     uint64_t stays = 0;
     bool transient = false, leaving = false;
@@ -713,7 +714,6 @@ bool obs_module_load()
     info.create = [](obs_data_t *settings, obs_source_t *s) -> void * {
         auto f = new face::Filter(s);
         proc_handler_add(obs_source_get_proc_handler(s), "void face_control(ptr request)", face::control, f);
-        face::shortcuts(*f);
         signal_handler_connect(obs_source_get_signal_handler(s), "enable", [](void *, calldata_t *) { face::refresh_gallery(); }, nullptr);
         if (obs_data_has_user_value(settings, "layers"))
             face::change(*f, "restore", settings);
@@ -728,9 +728,15 @@ bool obs_module_load()
             static_cast<face::Filter *>(data)->tick();
     };
     info.video_render = [](void *data, gs_effect_t *) { static_cast<face::Filter *>(data)->draw(); };
-    info.filter_add = [](void *, obs_source_t *) { face::refresh_gallery(); };
+    info.filter_add = [](void *data, obs_source_t *parent) {
+        face::shortcuts(*static_cast<face::Filter *>(data), parent);
+        face::refresh_gallery();
+    };
     info.filter_remove = [](void *data, obs_source_t *parent) {
-        static_cast<face::Filter *>(data)->removed(parent);
+        auto f = static_cast<face::Filter *>(data);
+        for (auto key : std::exchange(f->keys, {}))
+            obs_hotkey_unregister(key);
+        f->removed(parent);
         face::refresh_gallery();
     };
     info.destroy = [](void *data) {

@@ -160,7 +160,8 @@ static void change(Filter &f, const char *command, obs_data_t *saved = nullptr)
     obs_queue_task(OBS_TASK_DESTROY, apply_change, job, false);
 }
 
-static void shortcuts(Filter &f)
+// On the source, not on the filter: OBS loads filters as private sources, and those get no shortcuts.
+static void shortcuts(Filter &f, obs_source_t *parent)
 {
     auto key = [](void *data, obs_hotkey_id, obs_hotkey_t *hotkey, bool pressed) {
         if (!pressed)
@@ -173,7 +174,7 @@ static void shortcuts(Filter &f)
             change(filter, command);
     };
     auto bind = [&](const char *name, const char *label) {
-        obs_hotkey_register_source(f.self, (std::string("streamerz.face.") + name).c_str(), label, key, &f);
+        f.keys.push_back(obs_hotkey_register_source(parent, (std::string("streamerz.face.") + name).c_str(), label, key, &f));
     };
     bind("toggle", obs_module_text("Toggle"));
     bind("next", obs_module_text("Next"));

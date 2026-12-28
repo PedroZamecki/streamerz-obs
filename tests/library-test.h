@@ -82,6 +82,24 @@ static void test_library()
     check(says(perform("previous"), "obs_gold"), "hotkeys include imported looks");
     check(says(perform("next"), "cat"), "wrap around");
     check(says(ask(R"({"op":"next","group":"animals"})"), "ready"), "protocol can step through the gallery");
+    // The shortcuts are the camera's, also for a filter OBS loaded or a request added.
+    auto shortcuts = [] {
+        int count = 0;
+        obs_enum_hotkeys([](void *data, obs_hotkey_id, obs_hotkey_t *key) {
+            *static_cast<int *>(data) += !strncmp(obs_hotkey_get_name(key), "streamerz.face.", 15);
+            return true;
+        }, &count);
+        return count;
+    };
+    check(shortcuts() == int(5 + std::size(face::effects)), "each shortcut once");
+    {
+        auto parent = obs_filter_get_parent(filter()->self);
+        std::unique_ptr<obs_source_t, decltype(&obs_source_release)> self(obs_source_get_ref(filter()->self), obs_source_release);
+        obs_source_filter_remove(parent, self.get());
+        check(!shortcuts(), "gone with the filter");
+        obs_source_filter_add(parent, self.get());
+        check(shortcuts() == int(5 + std::size(face::effects)), "back with it");
+    }
     face::remove_design("obs_cake");
     check(!says(ask(R"({"op":"looks"})"), "obs_cake"), "removed");
     check(says(ask(R"({"op":"check","layers":[{"effect":"obs_cake"}]})"), "invalid"), "no longer playable");
