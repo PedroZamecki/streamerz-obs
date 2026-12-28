@@ -4,6 +4,28 @@
 of what follows is on the computer. How Streamerz talks to it is in [PROTOCOL.md](PROTOCOL.md), and how to draw a look
 of your own in [LOOKS.md](LOOKS.md).
 
+## Use it in OBS
+
+Open **Streamerz gallery** from the Docks menu and click a look. A camera without the filters gets them
+with its first look. For another kind of source, add **Streamerz face filters** to it as an effect
+filter. **Open gallery** in the filter's properties opens the same dock. Pick the source at the top.
+Neither Streamerz nor a WebSocket connection is needed.
+
+- Under **Looks**, click a picture to wear it. Click again to take it off. The highlighted pictures and
+  **Layers** menu show what is on. Use the menu to remove a layer even when a search hides its picture.
+- Under **Effects**, click to play once. **Stop** ends the animation. **Clear** takes
+  the looks off without interrupting the effect.
+- **Import** accepts a JSON look, a JSON effect or a GLB model. [Make your own](LOOKS.md#import-in-obs)
+  explains the files. **Folder** shows the local copies.
+- In OBS Settings, Hotkeys, search for Streamerz. Next and previous include imported looks. The custom
+  effect shortcut plays the last imported effect you played from the dock on that filter. A shortcut
+  set up with a file in an earlier version still uses that file until you pick a new effect.
+
+The closed dock keeps no pictures, source list or timer. An open dock listens for changes and wakes
+once when a timed layer expires. Imports and reading the gallery run on the OBS work queue. OBS saves
+only lasting layers. A damaged import is named with what is wrong, can be removed from the same menu,
+and leaves the others alone. What a crash left of an import is cleared by the next one.
+
 ## How it works
 
 1. OBS draws the camera. While a look is on and the camera is on screen, the graphics card cuts a square of 256 points
@@ -132,6 +154,7 @@ xvfb-run -a ctest --test-dir build -j 4 --output-on-failure
 | `face-test card` | the models on the card say what ncnn says on the processor: points to 0.02 px, expressions to 0.01 |
 | `face-test people` | the person and nothing else, and that the room never shows: without a model, a lost card, hidden and back |
 | `face-test looks 1/3` | each look against `tests/looks.png`, and that bends leave the background alone |
+| `face-test library` | import, preview, wear, play, remove and recover from an incomplete folder |
 | `face-test life` | off, hidden, bad requests, failures, events, sizes, closing in the middle of a look |
 | `face-test long` | memory after thousands of pictures |
 | `face-test latency 30 automatic 24` | how far a look is from the face, on a camera of 24 pictures a second and an OBS of 30 |
@@ -203,7 +226,12 @@ The gallery has a small picture of each look. After such a change, or with a new
 
 ```sh
 scripts/on-card.sh scripts/face-previews.sh ../streamerz/assets/faces build/face-test
+scripts/on-card.sh build/face-test thumbnails face/thumbnails.png
 ```
+
+The second command renders the OBS sheet in gallery order, including each effect at impact. Commit
+the sheet with the designs. Both SDK builds embed it and the OBS translations from `face/locale`
+into the module. The release SDK itself has no renderer.
 
 ## Licenses
 

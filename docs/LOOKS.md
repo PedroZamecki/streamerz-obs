@@ -13,6 +13,22 @@ can't open a file or run anything. One that isn't right is refused with the reas
 }
 ```
 
+## Import in OBS
+
+Choose **Import** in the Streamerz gallery. Pick a JSON file with any image or model next to it,
+or pick a GLB and choose an anchor such as Eyes or Forehead. Use a distinct name. The gallery
+renders a preview on a mannequin before adding the design. JSON with `effect.duration` goes into
+Effects. All other designs, including a GLB on its own, go into Looks.
+
+OBS copies the design, the files it uses and a small preview into
+`plugin_config/streamerz-face/gallery` under its settings folder. You can move the originals.
+**Folder** shows the copies. Right-click an imported picture or use **Remove** to take it
+out of the gallery. Take the look off every source first. OBS keeps a hidden backup beginning
+with `.removed-` in case you want to import it again.
+
+For a design saved in Streamerz, use `obs_face` with `op: save_design` and `look: own:NAME`.
+Use the returned id with `add` for a look or `play` for an effect.
+
 ## Where things are
 
 Everything is in centimetres on a head that looks at you: right, up, and towards you. Some places on it:
@@ -231,5 +247,5 @@ Duration is 0.25 to 30 seconds and includes all keys. The last key holds until t
 At impact (default 0), bends kick in and relax over 0.38 seconds, particles burst for 0.35 seconds,
 and optional stars circle the head. Use `model` with the file name of a rigid GLB instead of `parts`
 to animate a model. A GLB with its own animation uses its embedded keys. Files live beside the JSON.
-Pick the JSON in Custom effect in the OBS filter and press Play custom effect. OBS saves the path.
+Import the JSON in the gallery and click its picture under Effects.
 There is no audio output. The video filter leaves the camera and microphone audio alone.

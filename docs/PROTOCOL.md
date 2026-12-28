@@ -179,6 +179,7 @@ in status is the chosen limit, while `faces` counts faces seen. A renamed filter
 | op | fields | does |
 | --- | --- | --- |
 | looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
+| save_design | name, design or art or model, on? | copy into the OBS gallery and return `id` and `kind` |
 | status | source | what is on, and how the camera does |
 | watch | source | counts the camera's pictures for 4 seconds, also with nothing on it. Ask `status` after 2 |
 | catch_up | source | drops the pictures that wait in OBS, once. The camera stays buffered or not, as it was |
@@ -190,6 +191,25 @@ in status is the chosen limit, while `faces` counts faces seen. A renamed filter
 | check | layers | validates layers without opening a camera or changing the filter |
 | preview | layers, turn, tilt, doing | a picture of these on a mannequin, never of the camera |
 | try_on | source, layers, faces, name?, smoothing?, sway? | open or update the local window's private camera view |
+
+Both arrays in `looks` include imported designs. These entries also have a display `name`, an `id`
+starting with `obs_`, and `preview`, the full path of a small PNG of the design on a mannequin, on the
+computer OBS runs on. Use the id as `look` in a layer or `effect` in `play`. The optional `why` on a
+ready list identifies a broken folder that was skipped.
+
+The vendor event `gallery` says that a design came or went, with an empty `source`. Ask for `looks` again.
+
+```json
+{"op":"save_design","name":"Gold","model":"/home/me/Gold.glb","on":"eyes"}
+```
+
+This needs no source. Give one absolute local JSON path in `design`, a JSON string in `art`,
+or an absolute GLB path in `model`. The default GLB anchor is `eyes`. Limits are 64 KiB of JSON
+and 8 MiB per asset. Files referenced by a JSON design live beside it. Inline art can use
+built-in assets. The reply for the example is `{"state":"ready","id":"obs_gold","kind":"look"}`.
+A design with `effect.duration` returns `kind: "effect"`. An invalid design or name collision
+returns `invalid` and a reason. Nothing is overwritten. After a lost reply check `looks` by
+name before trying again. Remove imports in the OBS dock.
 
 With `replaceGroup: true`, adding a lasting layer takes off lasting layers of the same group.
 Without it the original key-based behaviour is unchanged.
@@ -312,7 +332,7 @@ for its JSON in `art`. An older module without this list needs an update and an 
 {"op":"play","source":"Camera","effect":"bonk","size":100,"speed":100}
 ```
 
-Give a shipped effect id, an absolute `design` file path or an inline JSON string in `art`.
+Give a shipped or imported effect id, an absolute `design` file path or an inline JSON string in `art`.
 Size is 10 to 300 percent and speed is 25 to 400 percent. A new play replaces the previous effect.
 Send `{"op":"stop","source":"Camera"}` to end just the effect. One-shot keys never loop or
 come back with the scene. Check status if a reply is lost. Sending play again starts a new effect.
