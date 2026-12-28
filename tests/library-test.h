@@ -14,6 +14,42 @@ static QStringList hidden(const QString &pattern)
     return QDir(face::test_folder).entryList({pattern}, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
 }
 
+struct Hotkey {
+    obs_hotkey_id id = OBS_INVALID_HOTKEY_ID;
+    std::string description;
+    unsigned all = 0; // face shortcuts of this camera
+    std::vector<obs_key_t> keys;
+};
+// The shortcut of one camera, as OBS has it.
+static Hotkey hotkey(obs_source_t *on, const char *name)
+{
+    struct Find {
+        obs_source_t *on;
+        const char *name;
+        Hotkey found;
+    } find{on, name, {}};
+    obs_enum_hotkeys([](void *data, obs_hotkey_id id, obs_hotkey_t *key) {
+        auto &find = *static_cast<Find *>(data);
+        if (obs_hotkey_get_registerer_type(key) != OBS_HOTKEY_REGISTERER_SOURCE ||
+            !obs_weak_source_references_source(static_cast<obs_weak_source_t *>(obs_hotkey_get_registerer(key)), find.on) ||
+            strncmp(obs_hotkey_get_name(key), "streamerz.face.", 15))
+            return true;
+        ++find.found.all;
+        if (!strcmp(obs_hotkey_get_name(key) + 15, find.name)) {
+            check(find.found.id == OBS_INVALID_HOTKEY_ID, "each shortcut once");
+            find.found.id = id;
+            find.found.description = obs_hotkey_get_description(key);
+        }
+        return true;
+    }, &find);
+    obs_enum_hotkey_bindings([](void *data, size_t, obs_hotkey_binding_t *binding) {
+        auto &found = *static_cast<Hotkey *>(data);
+        if (obs_hotkey_binding_get_hotkey_id(binding) == found.id)
+            found.keys.push_back(obs_hotkey_binding_get_key_combination(binding).key);
+        return true;
+    }, &find.found);
+    return find.found;
+}
 static void test_library()
 {
     QTemporaryDir temp;
@@ -148,26 +184,86 @@ static void test_library()
     check(says(perform("previous"), "obs_gold"), "hotkeys include imported looks");
     check(says(perform("next"), "cat"), "wrap around");
     check(says(ask(R"({"op":"next","group":"animals"})"), "ready"), "protocol can step through the gallery");
-    // The shortcuts are the camera's, also for a filter OBS loaded or a request added.
-    auto shortcuts = [] {
-        int count = 0;
-        obs_enum_hotkeys([](void *data, obs_hotkey_id, obs_hotkey_t *key) {
-            *static_cast<int *>(data) += !strncmp(obs_hotkey_get_name(key), "streamerz.face.", 15);
-            return true;
-        }, &count);
-        return count;
-    };
-    check(shortcuts() == int(5 + std::size(face::effects)), "each shortcut once");
+    // The shortcuts are the camera's, also for a filter OBS loaded or a request added: the fixed ones, one for
+    // each effect that came with the filters and one for each imported effect.
+    const unsigned fixed = 5 + unsigned(std::size(face::effects));
+    check(hotkey(camera, "play.obs_cake").all == fixed + 1, "a shortcut for the imported effect");
+    check(hotkey(camera, "play.obs_cake").description == "Streamerz: play Cake", "by its name");
+    check(hotkey(camera, "play.obs_cat").id == OBS_INVALID_HOTKEY_ID, "none for a look");
     {
         auto parent = obs_filter_get_parent(filter()->self);
         std::unique_ptr<obs_source_t, decltype(&obs_source_release)> self(obs_source_get_ref(filter()->self), obs_source_release);
         obs_source_filter_remove(parent, self.get());
-        check(!shortcuts(), "gone with the filter");
+        check(!hotkey(camera, "play").all, "gone with the filter");
         obs_source_filter_add(parent, self.get());
-        check(shortcuts() == int(5 + std::size(face::effects)), "back with it");
+        check(hotkey(camera, "play").all == fixed + 1, "back with it");
     }
+    // OBS never puts a filter it removed back as it was: the camera gets a new one for the rest.
+    ask(R"({"op":"off"})");
+    obs_wait_for_destroy_queue();
+    check(says(put("cat"), "ready") && hotkey(camera, "play").all == fixed + 1, "a new filter has them");
+    settled();
+    check(says(save("Splash", "face/effects/tomato.json"), "obs_splash"), "import another effect");
+    check(hotkey(camera, "play.obs_splash").all == fixed + 2, "its shortcut at once");
+
+    // Keys a person gave a shortcut are in the scene collection, and come back when OBS starts again.
+    obs_key_combination_t combo{0, OBS_KEY_F13};
+    obs_hotkey_load_bindings(hotkey(camera, "play.obs_splash").id, &combo, 1);
+    auto restarted = [&] {
+        auto saved = obs_save_source(camera);
+        obs_data_set_string(saved, "name", "Restarted");
+        obs_data_erase(saved, "uuid");
+        // As a new OBS: nothing known until the module reads the gallery.
+        face::importedShots.clear();
+        face::imported();
+        auto loaded = obs_load_source(saved);
+        obs_data_release(saved);
+        check(loaded, "load the scene");
+        obs_wait_for_destroy_queue();
+        auto found = hotkey(loaded, "play.obs_splash");
+        auto child = obs_source_get_filter_by_name(loaded, face::title);
+        auto &copy = *static_cast<face::Filter *>(obs_obj_get_data(child));
+        for (unsigned i = 0; i < 5000; ++i) {
+            {
+                std::lock_guard guard(copy.lock);
+                if (!copy.pending)
+                    break;
+            }
+            os_sleep_ms(1);
+        }
+        obs_source_release(child);
+        obs_source_release(loaded);
+        obs_wait_for_destroy_queue();
+        return found;
+    };
+    check(restarted().keys == std::vector<obs_key_t>{OBS_KEY_F13}, "its key is kept across a restart");
+
+    // An update keeps the shortcut and its keys, under the new name.
+    const auto before = hotkey(camera, "play.obs_splash").id;
+    check(says(save("SPLASH", "face/effects/pie.json"), "obs_splash"), "update the effect");
+    auto updated = hotkey(camera, "play.obs_splash");
+    check(updated.id == before && updated.keys == std::vector<obs_key_t>{OBS_KEY_F13}, "the same shortcut after an update");
+    check(updated.description == "Streamerz: play SPLASH", "with the new name");
+    check(restarted().keys == std::vector<obs_key_t>{OBS_KEY_F13}, "and after the next restart");
+
+    // A damaged one keeps its shortcut: it can be imported again.
+    check(QFile::rename(face::test_folder + "/obs_splash/name.txt", temp.filePath("name.txt")), "damage it");
+    face::imported();
+    check(hotkey(camera, "play.obs_splash").id == before, "a damaged effect keeps its shortcut");
+    check(QFile::rename(temp.filePath("name.txt"), face::test_folder + "/obs_splash/name.txt"), "repair it");
+
+    // Pressing it plays it.
+    obs_hotkey_enable_callback_rerouting(true);
+    obs_hotkey_trigger_routed_callback(before, true);
+    settled();
+    check(says(ask(R"({"op":"status"})"), "obs_splash"), "the key plays the effect");
+    obs_hotkey_trigger_routed_callback(before, false);
+    perform("stop");
+    face::remove_design("obs_splash");
+    check(hotkey(camera, "play.obs_splash").id == OBS_INVALID_HOTKEY_ID && hotkey(camera, "play").all == fixed + 1,
+          "its shortcut goes with it");
     face::remove_design("obs_cake");
     check(!says(ask(R"({"op":"looks"})"), "obs_cake"), "removed");
     check(says(ask(R"({"op":"check","layers":[{"effect":"obs_cake"}]})"), "invalid"), "no longer playable");
-    check(hidden(".removed-*").isEmpty(), "gone from the disk");
+    check(hotkey(camera, "play").all == fixed && hidden(".removed-*").isEmpty(), "gone from the shortcuts and the disk");
 }

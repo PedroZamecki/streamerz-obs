@@ -144,6 +144,9 @@ struct Library {
     std::string error;
 };
 
+// The shortcuts of every camera follow the effects that are there (standalone.h).
+static void shortcuts_follow(const Library &);
+
 static Library imported(bool preview = false)
 {
     Library result;
@@ -162,6 +165,7 @@ static Library imported(bool preview = false)
                 result.error = key + ": " + error.what();
         }
     }
+    shortcuts_follow(result);
     return result;
 }
 
@@ -272,6 +276,7 @@ static Design save_design(QString name, std::string text, const std::string &pat
         throw std::runtime_error("cannot save the preview");
     install(stage.path(), entry.key, entry.effect);
     stage.setAutoRemove(false);
+    imported();
     sweep();
     return entry;
 }
@@ -285,6 +290,7 @@ static void remove_design(const std::string &key)
         if (!discard(folder_for(key), key))
             throw std::runtime_error("cannot remove the design");
     }
+    imported();
     sweep();
 }
 } // namespace face

@@ -149,6 +149,7 @@ obs_get_video_frame_time
 obs_get_video_info
 obs_hotkey_get_name
 obs_hotkey_register_source
+obs_hotkey_set_description
 obs_hotkey_unregister
 obs_is_source_configurable
 obs_leave_graphics

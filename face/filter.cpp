@@ -84,7 +84,10 @@ struct Filter {
     unsigned pending = 0;
     std::string error;
     Told told;
+    // The camera it is on, and its shortcuts there: the fixed ones, and one for each imported effect (standalone.h).
+    obs_source_t *keysOn = nullptr;
     std::vector<obs_hotkey_id> keys;
+    std::map<std::string, obs_hotkey_id> shots;
     // A filter that is only there to measure goes by itself. One that left the camera can't take a request any more.
     uint64_t stays = 0;
     bool transient = false, leaving = false;
@@ -784,20 +787,21 @@ bool obs_module_load()
     };
     info.filter_remove = [](void *data, obs_source_t *parent) {
         auto f = static_cast<face::Filter *>(data);
-        for (auto key : std::exchange(f->keys, {}))
-            obs_hotkey_unregister(key);
+        face::no_shortcuts(*f);
         f->removed(parent);
         face::refresh_gallery();
     };
     info.destroy = [](void *data) {
         auto f = static_cast<face::Filter *>(data);
+        face::no_shortcuts(*f);
         obs_enter_graphics();
         f->stop();
         obs_leave_graphics();
         delete f;
     };
     obs_register_source(&info);
-    // What a crash left of a design is put right, and deleted on OBS's own thread for that.
+    // Before OBS loads a scene: the shortcuts of imported effects must be there to get their keys back. What a crash
+    // left is put right on the way, and deleted on OBS's own thread for that.
     face::imported();
     obs_queue_task(OBS_TASK_DESTROY, [](void *) { face::sweep(); }, nullptr, false);
     return true;

@@ -160,8 +160,13 @@ static void change(Filter &f, const char *command, obs_data_t *saved = nullptr)
     obs_queue_task(OBS_TASK_DESTROY, apply_change, job, false);
 }
 
-// On the source, not on the filter: OBS loads filters as private sources, and those get no shortcuts.
-static void shortcuts(Filter &f, obs_source_t *parent)
+// The filters that are on a camera, and the imported effects (id and name) each of them has a shortcut for.
+// Guarded by keys_lock, which is held for no file and no other lock of ours.
+static std::mutex keys_lock;
+static std::vector<Filter *> keyed;
+static std::map<std::string, std::string> importedShots;
+
+static obs_hotkey_id shortcut(Filter &f, const std::string &name, const QString &label)
 {
     auto key = [](void *data, obs_hotkey_id, obs_hotkey_t *hotkey, bool pressed) {
         if (!pressed)
@@ -173,18 +178,74 @@ static void shortcuts(Filter &f, obs_source_t *parent)
         else
             change(filter, command);
     };
-    auto bind = [&](const char *name, const char *label) {
-        f.keys.push_back(obs_hotkey_register_source(parent, (std::string("streamerz.face.") + name).c_str(), label, key, &f));
-    };
-    bind("toggle", obs_module_text("Toggle"));
-    bind("next", obs_module_text("Next"));
-    bind("previous", obs_module_text("Previous"));
-    for (auto &entry : effects) {
-        auto label = QString::fromUtf8(obs_module_text("Play")).arg(QString::fromUtf8(obs_module_text(entry.id)));
-        bind((std::string("play.") + entry.id).c_str(), label.toUtf8().constData());
+    // OBS gives a shortcut the keys it was saved with when it is made.
+    return obs_hotkey_register_source(f.keysOn, ("streamerz.face." + name).c_str(), label.toUtf8().constData(), key, &f);
+}
+
+static QString play_label(const QString &name)
+{
+    return label("Play").arg(name);
+}
+
+// One shortcut for each imported effect: those that are new are added, those that are gone are taken away, and the
+// rest stay as they are, with their keys. `damaged` ones keep theirs until they are removed or imported again.
+static void bind_shots(Filter &f, const std::vector<std::string> &damaged)
+{
+    for (auto it = f.shots.begin(); it != f.shots.end();) {
+        if (importedShots.count(it->first) || std::find(damaged.begin(), damaged.end(), it->first) != damaged.end()) {
+            ++it;
+            continue;
+        }
+        obs_hotkey_unregister(it->second);
+        it = f.shots.erase(it);
     }
-    bind("play", obs_module_text("Custom"));
-    bind("stop", obs_module_text("End"));
+    for (auto &[id, name] : importedShots) {
+        auto text = play_label(QString::fromStdString(name));
+        if (auto found = f.shots.find(id); found != f.shots.end())
+            obs_hotkey_set_description(found->second, text.toUtf8().constData());
+        else
+            f.shots[id] = shortcut(f, "play." + id, text);
+    }
+}
+
+static void shortcuts_follow(const Library &saved)
+{
+    std::lock_guard guard(keys_lock);
+    importedShots.clear();
+    for (auto &entry : saved.items)
+        if (entry.effect)
+            importedShots[entry.key] = entry.name;
+    for (auto f : keyed)
+        bind_shots(*f, saved.broken);
+}
+
+// On the source, not on the filter: OBS loads filters as private sources, and those get no shortcuts.
+// No file is read here, this is OBS's UI thread: the effects are those read before.
+static void shortcuts(Filter &f, obs_source_t *parent)
+{
+    std::lock_guard guard(keys_lock);
+    f.keysOn = parent;
+    keyed.push_back(&f);
+    auto bind = [&](const std::string &name, const QString &text) { f.keys.push_back(shortcut(f, name, text)); };
+    bind("toggle", label("Toggle"));
+    bind("next", label("Next"));
+    bind("previous", label("Previous"));
+    for (auto &entry : effects)
+        bind(std::string("play.") + entry.id, play_label(label(entry.id)));
+    bind_shots(f, {});
+    bind("play", label("Custom"));
+    bind("stop", label("End"));
+}
+
+static void no_shortcuts(Filter &f)
+{
+    std::lock_guard guard(keys_lock);
+    keyed.erase(std::remove(keyed.begin(), keyed.end(), &f), keyed.end());
+    for (auto key : std::exchange(f.keys, {}))
+        obs_hotkey_unregister(key);
+    for (auto &[id, key] : std::exchange(f.shots, {}))
+        obs_hotkey_unregister(key);
+    f.keysOn = nullptr;
 }
 
 static obs_properties_t *properties(void *data)
