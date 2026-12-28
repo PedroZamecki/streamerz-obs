@@ -20,7 +20,6 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QStyledItemDelegate>
-#include <QTabBar>
 #include <QTimer>
 #include <QUrl>
 #include <QTextDocument>
@@ -136,7 +135,8 @@ static void background(std::function<void()> work)
 class Panel final : public QWidget
 {
     QComboBox *sources = new QComboBox;
-    QTabBar *tabs = new QTabBar;
+    // Buttons, not tabs: OBS draws the other tab so faint that it reads as off.
+    QPushButton *looksTab = new QPushButton(label("Looks")), *effectsTab = new QPushButton(label("Effects"));
     QLineEdit *search = new QLineEdit;
     Tiles *tiles = new Tiles;
     QPushButton *layers = new QPushButton, *clear = new QPushButton(label("TakeOff")), *stop = new QPushButton(label("Halt"));
@@ -219,7 +219,7 @@ class Panel final : public QWidget
     void narrow()
     {
         int count = 0;
-        bool shots = tabs->currentIndex() == 1;
+        bool shots = effectsTab->isChecked();
         for (int i = 0; i < tiles->count(); ++i) {
             auto item = tiles->item(i);
             bool match = shots == item->data(Shot).toBool() &&
@@ -295,7 +295,7 @@ class Panel final : public QWidget
                 self->mine->setEnabled(true);
                 self->problem.clear();
                 if (error.isEmpty()) {
-                    self->tabs->setCurrentIndex(shot ? 1 : 0);
+                    (shot ? self->effectsTab : self->looksTab)->setChecked(true);
                     self->search->clear();
                     self->reload();
                 } else {
@@ -396,12 +396,14 @@ class Panel final : public QWidget
         stop->setToolTip(label("Stop"));
         layout->addLayout(controls);
         auto browse = new QHBoxLayout;
-        tabs->addTab(label("Looks"));
-        tabs->addTab(label("Effects"));
-        tabs->setDrawBase(false);
         search->setPlaceholderText(label("Search"));
         search->setClearButtonEnabled(true);
-        browse->addWidget(tabs);
+        for (auto tab : {looksTab, effectsTab}) {
+            tab->setCheckable(true);
+            tab->setAutoExclusive(true);
+            browse->addWidget(tab);
+        }
+        looksTab->setChecked(true);
         browse->addWidget(search, 1);
         layout->addLayout(browse);
         for (auto line : {notice, hint}) {
@@ -424,7 +426,7 @@ class Panel final : public QWidget
         QObject::connect(&expiry, &QTimer::timeout, this, &Panel::update_state);
         QObject::connect(tiles, &QListWidget::itemClicked, this, &Panel::choose);
         QObject::connect(sources, &QComboBox::currentIndexChanged, this, &Panel::update_state);
-        QObject::connect(tabs, &QTabBar::currentChanged, this, &Panel::narrow);
+        QObject::connect(effectsTab, &QPushButton::toggled, this, &Panel::narrow);
         QObject::connect(search, &QLineEdit::textChanged, this, &Panel::narrow);
         QObject::connect(clear, &QPushButton::clicked, this, [this] { apply("clear"); });
         QObject::connect(stop, &QPushButton::clicked, this, [this] { apply("stop"); });
