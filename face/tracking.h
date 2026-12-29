@@ -129,6 +129,21 @@ struct Pose {
     Turn turn;
     float scale = 0; // pixels in a centimetre
     Point origin;    // pixels: right, down, to the camera
+    struct Basis {
+        Point x, y, z, origin;
+        Point at(Point p) const { return {origin.x + x.x * p.x + y.x * p.y + z.x * p.z, origin.y - (x.y * p.x + y.y * p.y + z.y * p.z), origin.z + x.z * p.x + y.z * p.y + z.z * p.z}; }
+        Point local(Point p) const
+        {
+            float dx = p.x - origin.x, dy = origin.y - p.y, dz = p.z - origin.z;
+            return {x.x * dx + y.x * dy + z.x * dz, x.y * dx + y.y * dy + z.y * dz, x.z * dx + y.z * dy + z.z * dz};
+        }
+    };
+    Basis basis(bool inverse = false) const
+    {
+        Turn t = inverse ? turn.back() : turn;
+        float k = inverse ? 1 / scale : scale;
+        return {t * Point{k, 0, 0}, t * Point{0, k, 0}, t * Point{0, 0, k}, origin};
+    }
     Point at(Point p) const
     {
         p = turn * p * scale;
@@ -285,8 +300,9 @@ struct Motion {
             drift = spin = {};
             growth = 0;
             before = 0;
+            auto inv = raw.basis(true);
             for (unsigned i = 0; i < points; ++i) {
-                auto p = raw.local(next.at[i]);
+                auto p = inv.local(next.at[i]);
                 skin[i][0].reset(p.x);
                 skin[i][1].reset(p.y);
                 skin[i][2].reset(p.z);
@@ -310,11 +326,18 @@ struct Motion {
             drift = drift + off * (learn / dt);
             spin = spin + twist * (learn / dt);
             growth += grown * learn / dt;
+            auto inv = raw.basis(true);
+            const float invDt = 1.f / dt, speedEase = ease(dt, 3.f), kBase = 6.2831853f * dt * response,
+                        kFollow = 2.5f * kBase;
             for (unsigned i = 0; i < points; ++i) {
-                auto p = raw.local(next.at[i]);
+                auto p = inv.local(next.at[i]);
                 float v[]{p.x, p.y, p.z};
-                for (int k = 0; k < 3; ++k)
-                    skin[i][k].step(v[k], dt, response, 2.5f * response, 3.f);
+                for (int k = 0; k < 3; ++k) {
+                    auto &e = skin[i][k];
+                    e.speed += ((v[k] - e.value) * invDt - e.speed) * speedEase;
+                    float x = kBase + kFollow * std::abs(e.speed);
+                    e.value += (v[k] - e.value) * (x / (1 + x));
+                }
             }
         }
         scores = next.scores;

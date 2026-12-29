@@ -41,12 +41,14 @@ bool obs_module_load()
 void obs_module_post_load()
 {
     auto vendor = obs_websocket_register_vendor("streamerz");
+    streamerz::output_events(vendor);
     const struct {
         const char *name;
         obs_websocket_request_callback_function answer;
         void *param;
     } requests[] = {
         {"version", version, nullptr},
+        {"outputs", streamerz::outputs, nullptr},
         {"profile_begin", streamerz::profile_begin, nullptr},
         {"profile_read", streamerz::profile_read, nullptr},
         {"scene_links", streamerz::scene_links, nullptr},
@@ -73,6 +75,7 @@ void obs_module_post_load()
 
 void obs_module_unload()
 {
+    streamerz::outputs_stop();
     streamerz::profile_stop();
     streamerz::view_stop();
     streamerz::levels_stop();

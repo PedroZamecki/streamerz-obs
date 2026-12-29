@@ -1,0 +1,233 @@
+{
+  "id": "abduct",
+  "group": "magic",
+  "on": "eyes",
+  "effect": {
+    "duration": 2.4,
+    "impact": 0.78,
+    "stars": false
+  },
+  "keys": [
+    {
+      "seconds": 0,
+      "move": [-18, 7, 0],
+      "turn": [0, 0, 30],
+      "scale": 0.2
+    },
+    {
+      "seconds": 0.4,
+      "move": [-6, 3, 0],
+      "turn": [0, 0, 18],
+      "scale": 0.7
+    },
+    {
+      "seconds": 0.78,
+      "move": [0, 0, 0],
+      "turn": [0, 0, 0],
+      "scale": 1
+    },
+    {
+      "seconds": 1.15,
+      "move": [0, 1, 0],
+      "turn": [0, 0, 6],
+      "scale": 1
+    },
+    {
+      "seconds": 1.5,
+      "move": [0, 0, 0],
+      "turn": [0, 0, -6],
+      "scale": 1
+    },
+    {
+      "seconds": 1.88,
+      "move": [0, 2, 0],
+      "turn": [0, 0, 0],
+      "scale": 1
+    },
+    {
+      "seconds": 2.4,
+      "move": [13, 18, 0],
+      "turn": [0, 0, -45],
+      "scale": 0.03
+    }
+  ],
+  "parts": [
+    {
+      "shape": "ball",
+      "at": [0, 10, 1],
+      "size": [7.5, 1.6, 5],
+      "color": "#492471",
+      "shine": 0.85,
+      "to": "#b47cfe",
+      "metal": 0.6
+    },
+    {
+      "shape": "ball",
+      "at": [0, 11, 1],
+      "size": [5.4, 1.3, 4],
+      "color": "#27cabb",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [0, 13, 2],
+      "size": [3.5, 3.4, 3],
+      "color": "#77ed63",
+      "shine": 0.85,
+      "to": "#d6ff76"
+    },
+    {
+      "shape": "tube",
+      "line": [
+        [-0.75, 12, 5],
+        [0, 11.7, 5],
+        [0.75, 12, 5]
+      ],
+      "radius": 0.13,
+      "color": "#241024"
+    },
+    {
+      "shape": "ball",
+      "at": [-1.42, 13.65, 4.62],
+      "size": [0.87, 1.36, 0.58],
+      "color": "#241024",
+      "shine": 0.85,
+      "turn": [0, 0, 30]
+    },
+    {
+      "shape": "ball",
+      "at": [-1.52, 14, 5.15],
+      "size": 0.26,
+      "color": "#fff5cd",
+      "shine": 0.85
+    },
+    {
+      "shape": "tube",
+      "line": [
+        [-1.3, 15, 2],
+        [-2.7, 17.2, 2]
+      ],
+      "radius": 0.21,
+      "color": "#87f158"
+    },
+    {
+      "shape": "ball",
+      "at": [-2.7, 17.2, 2],
+      "size": 0.58,
+      "color": "#ff388e",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [1.42, 13.65, 4.62],
+      "size": [0.87, 1.36, 0.58],
+      "color": "#241024",
+      "shine": 0.85,
+      "turn": [0, 0, -30]
+    },
+    {
+      "shape": "ball",
+      "at": [1.3199999999999998, 14, 5.15],
+      "size": 0.26,
+      "color": "#fff5cd",
+      "shine": 0.85
+    },
+    {
+      "shape": "tube",
+      "line": [
+        [1.3, 15, 2],
+        [2.7, 17.2, 2]
+      ],
+      "radius": 0.21,
+      "color": "#87f158"
+    },
+    {
+      "shape": "ball",
+      "at": [2.7, 17.2, 2],
+      "size": 0.58,
+      "color": "#ff388e",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [-6, 10, 4.24],
+      "size": 0.51,
+      "color": "#ffb824",
+      "shine": 0.85,
+      "glow": 0.75
+    },
+    {
+      "shape": "ball",
+      "at": [-4, 10, 5.24],
+      "size": 0.51,
+      "color": "#69fff1",
+      "shine": 0.85,
+      "glow": 0.75
+    },
+    {
+      "shape": "ball",
+      "at": [-2, 10, 5.84],
+      "size": 0.51,
+      "color": "#ffb824",
+      "shine": 0.85,
+      "glow": 0.75
+    },
+    {
+      "shape": "ball",
+      "at": [0, 10, 6.04],
+      "size": 0.51,
+      "color": "#69fff1",
+      "shine": 0.85,
+      "glow": 0.75
+    },
+    {
+      "shape": "ball",
+      "at": [2, 10, 5.84],
+      "size": 0.51,
+      "color": "#ffb824",
+      "shine": 0.85,
+      "glow": 0.75
+    },
+    {
+      "shape": "ball",
+      "at": [4, 10, 5.24],
+      "size": 0.51,
+      "color": "#69fff1",
+      "shine": 0.85,
+      "glow": 0.75
+    },
+    {
+      "shape": "ball",
+      "at": [6, 10, 4.24],
+      "size": 0.51,
+      "color": "#ffb824",
+      "shine": 0.85,
+      "glow": 0.75
+    }
+  ],
+  "bends": [
+    {
+      "at": "eye",
+      "mirror": true,
+      "reach": [4, 4],
+      "size": 2.45
+    }
+  ],
+  "magic": [
+    {
+      "what": "star",
+      "from": "forehead",
+      "area": 9,
+      "rate": 26,
+      "life": 0.65,
+      "size": 2.2,
+      "speed": 21,
+      "fall": 37,
+      "spread": 95,
+      "colors": [
+        "#bfff57",
+        "#64ffd4"
+      ]
+    }
+  ]
+}

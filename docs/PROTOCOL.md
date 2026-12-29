@@ -7,6 +7,7 @@ both sides.
 | Request | Since | Fields | Answer |
 | --- | --- | --- | --- |
 | `version` | 1 | | `version` (the number in this column), `build` (names the exact build), `release` (1.0.0 on), `profiling`, `links`, `adopt`, `view`, `textures` and `transitions` (3 on), `levels`, `verticalTransitions` and `films` (4 on) |
+| `outputs` | 5 | | `state`, `outputs` (service outputs only) |
 | `profile_begin` | 1 | | `token`, or `state` and what `profile_read` answers |
 | `profile_read` | 1 | `token` | `state`, `budgetMs`, `truncated`, `rows` |
 | `scene_links` | 2 | `width`, `height` | `state`, `links` |
@@ -172,22 +173,48 @@ and those blocks. A block is 4 by 4 pixels, from left to right and top to bottom
 ## Face filters (separate module)
 
 Vendor `streamerz-face`, request `filter`. How it works is in [FACE.md](FACE.md). It opens no camera itself: it works on
-a DirectShow, V4L2 or PipeWire camera that is already in OBS. What is on is kept in memory only, never in the scene
-collection.
+a DirectShow, V4L2 or PipeWire camera that is already in OBS. OBS saves lasting layers and tracking options in the scene collection, at once after each change. Timed layers and event subscriptions
+are for this session only. The `looks` reply advertises `standalone: true` on modules that support this. `maxFaces`
+in status is the chosen limit, while `faces` counts faces seen. A renamed filter works too.
 
 | op | fields | does |
 | --- | --- | --- |
 | looks | | lists the gallery: `looks`, each with `id` and `group`. With `look`, only that one, and its `art` |
+| save_design | name, design or art or model, on? | copy into the OBS gallery and return `id` and `kind` |
 | status | source | what is on, and how the camera does |
 | watch | source | counts the camera's pictures for 4 seconds, also with nothing on it. Ask `status` after 2 |
 | catch_up | source | drops the pictures that wait in OBS, once. The camera stays buffered or not, as it was |
 | set | source, layers, faces, events, quality | puts these on in place of all others |
 | add | source, layers, quality | puts these on too. One with the same key takes its place |
+| next | source, group? | step through the gallery, leaving timed layers alone |
 | remove | source, key | takes one off |
 | off | source | takes all off and the filter away |
 | check | layers | validates layers without opening a camera or changing the filter |
 | preview | layers, turn, tilt, doing | a picture of these on a mannequin, never of the camera |
 | try_on | source, layers, faces, name?, smoothing?, sway? | open or update the local window's private camera view |
+
+Both arrays in `looks` include imported designs. These entries also have a display `name`, an `id`
+starting with `obs_`, and `preview`, the full path of a small PNG of the design on a mannequin, on the
+computer OBS runs on. Use the id as `look` in a layer or `effect` in `play`. The optional `why` on a
+ready list identifies a broken folder that was skipped.
+
+The vendor event `gallery` says that a design came or went, with an empty `source`. Ask for `looks` again.
+
+```json
+{"op":"save_design","name":"Gold","model":"/home/me/Gold.glb","on":"eyes"}
+```
+
+This needs no source. Give one absolute local JSON path in `design`, a JSON string in `art`,
+or an absolute GLB path in `model`. The default GLB anchor is `eyes`. Limits are 64 KiB of JSON
+and 8 MiB per asset. Files referenced by a JSON design live beside it. Inline art can use
+built-in assets. The reply for the example is `{"state":"ready","id":"obs_gold","kind":"look"}`.
+A design with `effect.duration` returns `kind: "effect"`. A name whose id is already in the gallery
+updates that design and its preview. An invalid design, or a look under the id of an effect or the
+other way around, returns `invalid` and a reason, and the old design stays as it was. After a lost
+reply the same request can be sent again. Remove imports in the OBS dock.
+
+With `replaceGroup: true`, adding a lasting layer takes off lasting layers of the same group.
+Without it the original key-based behaviour is unchanged.
 
 Only the window uses `try_on`. With no name it opens a single view and returns its random shared memory
 `name` and `revision`. With that name and the same camera it replaces the private looks. No picture is
@@ -269,3 +296,57 @@ one is lost. No picture, point or score is ever in an answer or an event.
 checks the same layers that `set`, `add`, `try_on` and `preview` use. It needs no camera name. It returns
 `ready` or `invalid` with `why`. On save, resend `add` with the same key to reload a design and its files.
 Use distinct keys for multiple designs. Files are local to the computer running OBS.
+
+### Use without Streamerz
+
+In OBS, open **Docks > Streamerz gallery**, pick a camera and click looks to wear or take off, or an effect
+to play it. Bind toggle, next and previous in Settings,
+Hotkeys. Filters belong to their camera. A change made through the connection also belongs to that scene collection.
+
+Connect a client to OBS's authenticated WebSocket. In a Stream Deck action that sends OBS raw requests,
+choose `CallVendorRequest` and use this request data. Replace Camera with the source's name.
+
+```json
+{"vendorName":"streamerz-face","requestType":"filter","requestData":{"op":"add","source":"Camera","layers":[{"look":"cat","seconds":10}]}}
+```
+
+In Streamer.bot, add an OBS Raw sub-action and send this request.
+
+```json
+{"requestType":"CallVendorRequest","requestData":{"vendorName":"streamerz-face","requestType":"filter","requestData":{"op":"next","source":"Camera","group":"hats"}}}
+```
+
+A Python script with obsws-python can use the same API. Read the password from your environment.
+
+```python
+import os, obsws_python as obs
+client = obs.ReqClient(host="localhost", port=4455, password=os.environ["OBS_PASSWORD"], timeout=5)
+print(client.send("CallVendorRequest", dict(vendorName="streamerz-face", requestType="filter",
+    requestData=dict(op="status", source="Camera")), raw=True)["responseData"])
+```
+
+### Play once
+
+The `looks` reply includes `effects`, each with an `id`. Ask for `{"op":"looks","effect":"bonk"}`
+for its JSON in `art`. An older module without this list needs an update and an OBS restart.
+
+```json
+{"op":"play","source":"Camera","effect":"bonk","size":100,"speed":100}
+```
+
+Give a shipped or imported effect id, an absolute `design` file path or an inline JSON string in `art`.
+Size is 10 to 300 percent and speed is 25 to 400 percent. A new play replaces the previous effect.
+Send `{"op":"stop","source":"Camera"}` to end just the effect. One-shot keys never loop or
+come back with the scene. Check status if a reply is lost. Sending play again starts a new effect.
+
+Use `check` or `preview` with `requireEffect:true` and one layer such as `{"effect":"bonk"}`.
+Set `frameMs` to sample the motion at a particular time. The default shows the impact.
+See [One-shot effects](LOOKS.md#one-shot-effects) for files, models and keyframes.
+
+## Service outputs
+
+Each `outputs` row gives `outputName`, `outputActive` and `outputReconnecting` from libobs.
+The request listens for changes to those instances before reading them. The vendor events
+`output_started`, `output_stopped`, `output_reconnecting` and `output_reconnected` give the
+runtime `name`. Read again on OBS and plugin events too. Libobs has no global creation
+signal, so a new instance first appears on the next read. No settings or stream keys are read.

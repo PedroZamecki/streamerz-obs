@@ -22,73 +22,99 @@ inline std::vector<Point> curve(const std::vector<Point> &p, bool closed, int n)
         return p;
     std::vector<Point> out;
     int count = int(p.size()), spans = closed ? count : count - 1;
+    out.reserve(size_t(spans) * size_t(n) + (closed ? 0u : 1u));
     auto at = [&](int i) { return closed ? p[size_t((i % count + count) % count)] : p[size_t(std::clamp(i, 0, count - 1))]; };
-    for (int i = 0; i < spans; ++i)
+    for (int i = 0; i < spans; ++i) {
+        auto a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+        auto gap = [](Point x, Point y) { return std::max(std::sqrt((y - x).length()), 1e-3f); };
+        float t0 = 0, t1 = t0 + gap(a, b), t2 = t1 + gap(b, c), t3 = t2 + gap(c, d);
         for (int k = 0; k < n; ++k) {
             // Centripetal Catmull-Rom: no loops where points are close.
-            auto a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
-            auto gap = [](Point x, Point y) { return std::max(std::sqrt((y - x).length()), 1e-3f); };
-            float t0 = 0, t1 = t0 + gap(a, b), t2 = t1 + gap(b, c), t3 = t2 + gap(c, d), t = t1 + (t2 - t1) * float(k) / float(n);
+            float t = t1 + (t2 - t1) * float(k) / float(n);
             auto blend = [&](Point x, Point y, float u, float v) { return x * ((v - t) / (v - u)) + y * ((t - u) / (v - u)); };
             auto e = blend(a, b, t0, t1), f = blend(b, c, t1, t2), g = blend(c, d, t2, t3);
             out.push_back(blend(blend(e, f, t0, t2), blend(f, g, t1, t3), t1, t2));
         }
+    }
     if (!closed)
         out.push_back(p.back());
     return out;
+}
+
+inline void sew_indices(Mesh &m, uint32_t base, uint32_t rows, uint32_t n, bool around)
+{
+    if (rows < 2)
+        return;
+    const uint32_t cols = around ? n : n - 1;
+    m.indices.reserve(m.indices.size() + size_t(rows - 1) * cols * 6);
+    for (uint32_t r = 0; r + 1 < rows; ++r)
+        for (uint32_t i = 0; i < cols; ++i) {
+            uint32_t a = base + r * n + i, b = base + r * n + (i + 1) % n, c = a + n, d = b + n;
+            m.indices.insert(m.indices.end(), {a, b, c, b, d, c});
+        }
 }
 
 // Rows of points, sewn into a surface. `around` joins the end of a row to its start.
 inline void sew(Mesh &m, const std::vector<std::vector<Point>> &rows, bool around)
 {
     auto base = uint32_t(m.vertices.size()), n = uint32_t(rows[0].size());
+    m.vertices.reserve(m.vertices.size() + rows.size() * n);
     for (auto &row : rows)
         for (auto p : row)
             m.vertices.push_back({p, {}});
-    for (uint32_t r = 0; r + 1 < rows.size(); ++r)
-        for (uint32_t i = 0; i < (around ? n : n - 1); ++i) {
-            uint32_t a = base + r * n + i, b = base + r * n + (i + 1) % n, c = a + n, d = b + n;
-            for (auto k : {a, b, c, b, d, c})
-                m.indices.push_back(k);
-        }
+    sew_indices(m, base, uint32_t(rows.size()), n, around);
 }
 
 // A line (distance from the middle, height) turned around the upright axis.
 inline void lathe(Mesh &m, const std::vector<Point> &line, int slices)
 {
-    std::vector<std::vector<Point>> rows;
-    for (auto p : line) {
-        std::vector<Point> row;
-        for (int i = 0; i < slices; ++i) {
-            float t = 6.2831853f * float(i) / float(slices);
-            row.push_back({p.x * std::sin(t), p.y, p.x * std::cos(t)});
-        }
-        rows.push_back(row);
+    auto base = uint32_t(m.vertices.size());
+    std::vector<float> sn(static_cast<size_t>(slices)), cs(static_cast<size_t>(slices));
+    for (int i = 0; i < slices; ++i) {
+        float t = 6.2831853f * float(i) / float(slices);
+        sn[size_t(i)] = std::sin(t);
+        cs[size_t(i)] = std::cos(t);
     }
-    sew(m, rows, true);
+    m.vertices.reserve(m.vertices.size() + line.size() * size_t(slices));
+    for (auto p : line)
+        for (int i = 0; i < slices; ++i)
+            m.vertices.push_back({{p.x * sn[size_t(i)], p.y, p.x * cs[size_t(i)]}, {}});
+    sew_indices(m, base, uint32_t(line.size()), uint32_t(slices), true);
 }
 
 inline void ball(Mesh &m, Point r, int slices)
 {
-    std::vector<std::vector<Point>> rows;
+    auto base = uint32_t(m.vertices.size());
     int stacks = slices / 2;
-    for (int j = 0; j <= stacks; ++j) {
-        float v = 3.1415927f * float(j) / float(stacks);
-        std::vector<Point> row;
-        for (int i = 0; i < slices; ++i) {
-            float t = 6.2831853f * float(i) / float(slices);
-            row.push_back({r.x * std::sin(v) * std::sin(t), -r.y * std::cos(v), r.z * std::sin(v) * std::cos(t)});
-        }
-        rows.push_back(row);
+    std::vector<float> sn(static_cast<size_t>(slices)), cs(static_cast<size_t>(slices));
+    for (int i = 0; i < slices; ++i) {
+        float t = 6.2831853f * float(i) / float(slices);
+        sn[size_t(i)] = std::sin(t);
+        cs[size_t(i)] = std::cos(t);
     }
-    sew(m, rows, true);
+    m.vertices.reserve(m.vertices.size() + size_t(stacks + 1) * size_t(slices));
+    for (int j = 0; j <= stacks; ++j) {
+        float v = 3.1415927f * float(j) / float(stacks), sv = std::sin(v), cv = std::cos(v);
+        float rx = r.x * sv, ry = -r.y * cv, rz = r.z * sv;
+        for (int i = 0; i < slices; ++i)
+            m.vertices.push_back({{rx * sn[size_t(i)], ry, rz * cs[size_t(i)]}, {}});
+    }
+    sew_indices(m, base, uint32_t(stacks + 1), uint32_t(slices), true);
 }
 
 // A round bar along a line. The radius goes from point to point; `flat` presses it in depth.
 inline void tube(Mesh &m, const std::vector<Point> &path, const std::vector<float> &radius, bool closed, float flat, int sides)
 {
-    std::vector<std::vector<Point>> rows;
+    auto base = uint32_t(m.vertices.size());
     size_t n = path.size();
+    std::vector<float> sn(static_cast<size_t>(sides)), cs(static_cast<size_t>(sides));
+    for (int j = 0; j < sides; ++j) {
+        float t = 6.2831853f * float(j) / float(sides);
+        sn[size_t(j)] = std::sin(t);
+        cs[size_t(j)] = flat * std::cos(t);
+    }
+    uint32_t totalRows = uint32_t(n + (closed ? 1u : 2u));
+    m.vertices.reserve(m.vertices.size() + size_t(totalRows) * size_t(sides));
     Point up{0, 0, 1};
     for (size_t i = 0; i < n + (closed ? 1 : 0); ++i) {
         auto k = i % n;
@@ -104,18 +130,16 @@ inline void tube(Mesh &m, const std::vector<Point> &path, const std::vector<floa
         float at = float(k) / float(closed ? n : std::max<size_t>(n - 1, 1)) * float(radius.size() - (closed ? 0 : 1));
         size_t r = std::min(size_t(at), radius.size() - 1), q = closed ? (r + 1) % radius.size() : std::min(r + 1, radius.size() - 1);
         float size = radius[r] + (radius[q] - radius[r]) * (at - float(r));
-        std::vector<Point> row;
-        for (int j = 0; j < sides; ++j) {
-            float t = 6.2831853f * float(j) / float(sides);
-            row.push_back(path[k] + side * (size * std::sin(t)) + up * (size * flat * std::cos(t)));
-        }
         if (!closed && !i)
-            rows.push_back(std::vector<Point>(size_t(sides), path[0]));
-        rows.push_back(row);
+            for (int j = 0; j < sides; ++j)
+                m.vertices.push_back({path[0], {}});
+        for (int j = 0; j < sides; ++j)
+            m.vertices.push_back({path[k] + side * (size * sn[size_t(j)]) + up * (size * cs[size_t(j)]), {}});
         if (!closed && i + 1 == n)
-            rows.push_back(std::vector<Point>(size_t(sides), path[k]));
+            for (int j = 0; j < sides; ++j)
+                m.vertices.push_back({path[k], {}});
     }
-    sew(m, rows, true);
+    sew_indices(m, base, totalRows, uint32_t(sides), true);
 }
 
 // A flat outline given thickness, with round edges and a front and back that swell by `puff`.
@@ -127,13 +151,14 @@ inline void plate(Mesh &m, const std::vector<Point> &outline, Point centre, floa
     };
     // From the middle of the front over the edge to the middle of the back.
     std::vector<Ring> rings;
+    rings.reserve(22);
     for (float t : {0.f, .25f, .5f, .7f, .85f, .95f, 1.f})
         rings.push_back({t, thick / 2 + puff * std::sqrt(std::max(0.f, 1 - t * t))});
     for (float a : {.4f, .8f, 1.2f, 1.5708f})
         rings.push_back({1 + std::sin(a) * .001f, thick / 2 - round + round * std::cos(a)});
-    auto front = rings;
-    for (auto it = front.rbegin(); it != front.rend(); ++it)
-        rings.push_back({it->in, -it->z});
+    size_t frontCount = rings.size();
+    for (size_t i = frontCount; i-- > 0;)
+        rings.push_back({rings[i].in, -rings[i].z});
     size_t n = outline.size();
     std::vector<Point> out(n);
     for (size_t i = 0; i < n; ++i) {
@@ -146,22 +171,19 @@ inline void plate(Mesh &m, const std::vector<Point> &outline, Point centre, floa
         auto a = outline[i], b = outline[(i + 1) % n];
         turn += a.x * b.y - a.y * b.x;
     }
-    std::vector<std::vector<Point>> rows;
-    for (auto r : rings) {
-        std::vector<Point> row;
-        float edge = r.in > 1 ? (r.in - 1) / .001f * round : 0;
-        for (size_t i = 0; i < n; ++i) {
-            auto p = centre + (outline[i] - centre) * std::min(r.in, 1.f) + out[i] * (turn > 0 ? edge : -edge);
+    auto base = uint32_t(m.vertices.size());
+    m.vertices.reserve(m.vertices.size() + rings.size() * n);
+    for (size_t ri = rings.size(); ri-- > 0;) {
+        auto r = rings[ri];
+        float edge = r.in > 1 ? (r.in - 1) / .001f * round : 0, reach = std::min(r.in, 1.f), sign = turn > 0 ? edge : -edge;
+        for (size_t j = 0; j < n; ++j) {
+            size_t i = turn < 0 ? n - 1 - j : j;
+            auto p = centre + (outline[i] - centre) * reach + out[i] * sign;
             p.z = r.z;
-            row.push_back(p);
+            m.vertices.push_back({p, {}});
         }
-        // Counterclockwise from the front, whichever way it was drawn.
-        if (turn < 0)
-            std::reverse(row.begin(), row.end());
-        rows.push_back(row);
     }
-    std::reverse(rows.begin(), rows.end());
-    sew(m, rows, true);
+    sew_indices(m, base, uint32_t(rings.size()), uint32_t(n), true);
 }
 
 // Round shading: each point faces as the surfaces around it do. Points in the same place are taken as one.
@@ -170,26 +192,30 @@ inline void soften(Mesh &m)
     for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
         auto &a = m.vertices[m.indices[i]], &b = m.vertices[m.indices[i + 1]], &c = m.vertices[m.indices[i + 2]];
         auto n = (b.at - a.at).cross(c.at - a.at);
-        for (auto v : {&a, &b, &c})
-            v->normal = v->normal + n;
+        a.normal = a.normal + n;
+        b.normal = b.normal + n;
+        c.normal = c.normal + n;
     }
-    std::vector<size_t> order(m.vertices.size());
-    for (size_t i = 0; i < order.size(); ++i)
-        order[i] = i;
-    auto key = [&](size_t i) {
-        auto p = m.vertices[i].at;
-        auto q = [](float v) { return std::lround(v * 500); };
-        return std::array<long, 3>{q(p.x), q(p.y), q(p.z)};
+    struct Key {
+        long x, y, z;
+        size_t i;
+        bool same(const Key &o) const { return x == o.x && y == o.y && z == o.z; }
+        bool operator<(const Key &o) const { return x != o.x ? x < o.x : y != o.y ? y < o.y : z < o.z; }
     };
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return key(a) < key(b); });
-    for (size_t i = 0; i < order.size();) {
+    std::vector<Key> keys(m.vertices.size());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        auto p = m.vertices[i].at;
+        keys[i] = {std::lround(p.x * 500), std::lround(p.y * 500), std::lround(p.z * 500), i};
+    }
+    std::sort(keys.begin(), keys.end());
+    for (size_t i = 0; i < keys.size();) {
         size_t j = i;
         Point sum;
-        for (; j < order.size() && key(order[j]) == key(order[i]); ++j)
-            sum = sum + m.vertices[order[j]].normal;
+        for (; j < keys.size() && keys[j].same(keys[i]); ++j)
+            sum = sum + m.vertices[keys[j].i].normal;
         sum = sum * (1 / std::max(sum.length(), 1e-9f));
         for (; i < j; ++i)
-            m.vertices[order[i]].normal = sum;
+            m.vertices[keys[i].i].normal = sum;
     }
 }
 } // namespace face

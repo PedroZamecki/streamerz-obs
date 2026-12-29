@@ -86,58 +86,84 @@ float4 emptied_pixel(Placed v) : TARGET
     float left = 1.0 - smoothstep(0.05, 0.5, cover.SampleLevel(smooth_clamp, v.uv.xy, 0.0).x);
     return float4(sum * 0.25 * left, left);
 }
+float4 blur_pair(float2 uv, float t, float w)
+{
+    float2 d = texel.xy * t;
+    return (image.SampleLevel(smooth_clamp, uv + d, 0.0) + image.SampleLevel(smooth_clamp, uv - d, 0.0)) * w;
+}
 float4 blurred_pixel(Placed v) : TARGET
 {
-    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-    float total = 0.0;
-    for (int i = -10; i <= 10; ++i) {
-        float t = float(i) / 10.0;
-        float w = exp(-3.0 * t * t);
-        sum += image.SampleLevel(smooth_clamp, v.uv.xy + texel.xy * t, 0.0) * w;
-        total += w;
-    }
-    return sum / total;
+    float4 sum = image.SampleLevel(smooth_clamp, v.uv.xy, 0.0) * 0.0987002;
+    sum += blur_pair(v.uv.xy, 0.1, 0.0957831);
+    sum += blur_pair(v.uv.xy, 0.2, 0.0875392);
+    sum += blur_pair(v.uv.xy, 0.3, 0.0753457);
+    sum += blur_pair(v.uv.xy, 0.4, 0.0610740);
+    sum += blur_pair(v.uv.xy, 0.5, 0.0466227);
+    sum += blur_pair(v.uv.xy, 0.6, 0.0335181);
+    sum += blur_pair(v.uv.xy, 0.7, 0.0226937);
+    sum += blur_pair(v.uv.xy, 0.8, 0.0144701);
+    sum += blur_pair(v.uv.xy, 0.9, 0.0086893);
+    sum += blur_pair(v.uv.xy, 1.0, 0.0049140);
+    return sum;
 }
 
 // How much of a point is a person. The model sees a small picture, so near an edge a point goes with those around it
 // that have its colour.
-float person(float2 uv, float3 c)
+float person_edge(float2 uv, float3 c)
 {
     float2 step_ = texel.xy;
-    float a = cover.SampleLevel(smooth_clamp, uv + step_ * float2(-1.0, -1.0), 0.0).x;
-    float b = cover.SampleLevel(smooth_clamp, uv + step_ * float2(1.0, -1.0), 0.0).x;
-    float d = cover.SampleLevel(smooth_clamp, uv + step_ * float2(-1.0, 1.0), 0.0).x;
-    float e = cover.SampleLevel(smooth_clamp, uv + step_ * float2(1.0, 1.0), 0.0).x;
-    float most = max(max(a, b), max(d, e));
-    float least = min(min(a, b), min(d, e));
-    if (most - least < 0.02)
-        return least;
     float2 at = uv / step_ - float2(0.5, 0.5);
     float2 from = floor(at);
+    float2 base = (from + float2(0.5, 0.5)) * step_;
+    float2 delta = from - at;
     float sum = 0.0;
     float total = 0.0;
-    for (int i = 0; i < 16; ++i) {
-        float2 k = from + float2(float(i % 4) - 1.0, float(i / 4) - 1.0);
-        float2 p = (k + float2(0.5, 0.5)) * step_;
-        float2 far = k - at;
-        float3 off = tint.SampleLevel(smooth_clamp, p, 0.0).rgb - c;
-        float w = exp(-0.6 * dot(far, far) - 40.0 * dot(off, off)) + 0.00001;
-        sum += cover.SampleLevel(smooth_clamp, p, 0.0).x * w;
-        total += w;
+    for (int y = -1; y <= 2; ++y) {
+        float fy = float(y);
+        float dy = delta.y + fy;
+        float dy2 = dy * dy;
+        float py = base.y + fy * step_.y;
+        for (int x = -1; x <= 2; ++x) {
+            float fx = float(x);
+            float dx = delta.x + fx;
+            float2 p = float2(base.x + fx * step_.x, py);
+            float3 off = tint.SampleLevel(smooth_clamp, p, 0.0).rgb - c;
+            float w = exp(-0.6 * (dx * dx + dy2) - 40.0 * dot(off, off)) + 0.00001;
+            sum += cover.SampleLevel(smooth_clamp, p, 0.0).x * w;
+            total += w;
+        }
     }
     return sum / total;
 }
 
 float4 behind_pixel(Placed v) : TARGET
 {
-    float4 c = image.Sample(smooth_clamp, v.uv.xy);
+    float2 step_ = texel.xy;
+    float ma = cover.SampleLevel(smooth_clamp, v.uv.xy + step_ * float2(-1.0, -1.0), 0.0).x;
+    float mb = cover.SampleLevel(smooth_clamp, v.uv.xy + step_ * float2(1.0, -1.0), 0.0).x;
+    float md = cover.SampleLevel(smooth_clamp, v.uv.xy + step_ * float2(-1.0, 1.0), 0.0).x;
+    float me = cover.SampleLevel(smooth_clamp, v.uv.xy + step_ * float2(1.0, 1.0), 0.0).x;
+    float most = max(max(ma, mb), max(md, me));
+    float least = min(min(ma, mb), min(md, me));
+    float low = 0.35 + 0.15 * behind.x;
+    float high = 0.8 + 0.1 * behind.x;
+    bool even = most - least < 0.02;
+    if (even && behind.x >= 1.0 && least <= low)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    float4 c = image.SampleLevel(smooth_clamp, v.uv.xy, 0.0);
     // Tighter where nothing is left behind: what stays of the room would show there.
-    float a = smoothstep(0.35 + 0.15 * behind.x, 0.8 + 0.1 * behind.x, person(v.uv.xy, c.rgb));
-    float4 soft = room.Sample(smooth_clamp, v.uv.xy);
-    float3 back = lerp(c.rgb, soft.rgb / max(soft.a, 0.001), saturate(behind.y * 8.0) * step(0.001, soft.a));
+    float a = smoothstep(low, high, even ? least : person_edge(v.uv.xy, c.rgb));
+    if (behind.x >= 1.0)
+        return c * a;
+    if (a >= 1.0)
+        return c;
+    float3 back = c.rgb;
+    if (behind.y > 0.0) {
+        float4 soft = room.SampleLevel(smooth_clamp, v.uv.xy, 0.0);
+        back = lerp(back, soft.rgb / max(soft.a, 0.001), saturate(behind.y * 8.0) * step(0.001, soft.a));
+    }
     back = lerp(back, float3(1.0, 1.0, 1.0) * gray(back), behind.w) * (1.0 - behind.z);
-    float4 result = lerp(float4(back * c.a, c.a) * (1.0 - behind.x), c, a);
-    return result;
+    return lerp(float4(back * c.a, c.a) * (1.0 - behind.x), c, a);
 }
 
 float4 tone_pixel(Placed v) : TARGET { return graded(v); }
@@ -153,24 +179,39 @@ float4 custom_pixel(Placed v) : TARGET
     return float4(lerp(c.rgb, saturate(rgb), strength), c.a);
 }
 
+float4 soften_tap(float3 mid, float2 uv, float2 d)
+{
+    float3 c = image.SampleLevel(smooth_clamp, uv + float2(d.x * texel.x, d.y * texel.w), 0.0).rgb;
+    float3 off = c - mid;
+    float w = exp(-dot(off, off) * 90.0);
+    return float4(c * w, w);
+}
+
 // Skin made even, keeping its edges: a point far in colour from the middle counts for little.
 float4 soften_pixel(Placed v) : TARGET
 {
     float mask = tint.Sample(smooth_border, v.uv.xy).a * v.color.a * strength * within(v.at);
-    float3 mid = image.Sample(smooth_clamp, v.uv.zw).rgb;
-    float3 sum = mid;
-    float total = 1.0;
-    for (int i = 0; i < 16; ++i) {
-        float a = 2.39996 * float(i);
-        float r = sqrt((float(i) + 0.5) / 16.0);
-        float2 d = float2(cos(a), sin(a)) * r;
-        float3 c = image.SampleLevel(smooth_clamp, v.uv.zw + float2(d.x * texel.x, d.y * texel.w), 0.0).rgb;
-        float3 off = c - mid;
-        float w = exp(-dot(off, off) * 90.0);
-        sum += c * w;
-        total += w;
-    }
-    float3 even = sum / total;
+    if (mask <= 0.001)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    float3 mid = image.SampleLevel(smooth_clamp, v.uv.zw, 0.0).rgb;
+    float4 acc = float4(mid, 1.0);
+    acc += soften_tap(mid, v.uv.zw, float2(0.176777, 0.000000));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.225772, 0.206827));
+    acc += soften_tap(mid, v.uv.zw, float2(0.034556, -0.393771));
+    acc += soften_tap(mid, v.uv.zw, float2(0.284575, 0.371170));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.522224, -0.092367));
+    acc += soften_tap(mid, v.uv.zw, float2(0.494690, -0.314693));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.165454, 0.615528));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.315575, -0.607587));
+    acc += soften_tap(mid, v.uv.zw, float2(0.684649, 0.250013));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.712248, 0.294030));
+    acc += soften_tap(mid, v.uv.zw, float2(0.343331, -0.733740));
+    acc += soften_tap(mid, v.uv.zw, float2(0.253759, 0.808923));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.764763, -0.443156));
+    acc += soften_tap(mid, v.uv.zw, float2(0.897126, -0.197270));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.547472, 0.778797));
+    acc += soften_tap(mid, v.uv.zw, float2(-0.126534, -0.976084));
+    float3 even = acc.rgb / acc.a;
     // A little of the grain of the skin stays, so that it doesn't look like plastic.
     even += (mid - even) * 0.18;
     return float4(even * mask, mask);

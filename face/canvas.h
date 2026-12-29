@@ -28,8 +28,7 @@ struct Canvas {
         if (rgba.empty())
             rgba.assign(size_t(w) * h * 4, 0);
         struct Edge {
-            Point a, b;
-            float from, to;
+            float ax, ay, bx, by, dx, dy, invLen, invSlope, from, dfrom, minX, maxX, minY, maxY;
         };
         std::vector<Edge> edges;
         float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, reach = width + soft + .1f;
@@ -40,67 +39,162 @@ struct Canvas {
                 x1 = std::max(x1, p.x + reach);
                 y0 = std::min(y0, p.y - reach);
                 y1 = std::max(y1, p.y + reach);
-                if (closed || i + 1 < n)
-                    edges.push_back({p, line[(i + 1) % n], float(i) / float(n - 1), float(i + 1) / float(n - 1)});
+                if (closed || i + 1 < n) {
+                    auto q = line[(i + 1) % n];
+                    float dx = q.x - p.x, dy = q.y - p.y, len = dx * dx + dy * dy;
+                    float from = float(i) / float(n - 1);
+                    edges.push_back({p.x, p.y, q.x, q.y, dx, dy, len > 0 ? 1.f / len : 0.f,
+                                     p.y != q.y ? (p.x - q.x) / (p.y - q.y) : 0.f, from, float(i + 1) / float(n - 1) - from,
+                                     std::min(p.x, q.x), std::max(p.x, q.x), std::min(p.y, q.y), std::max(p.y, q.y)});
+                }
             }
+        std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) { return a.minX < b.minX; });
         int px0 = std::clamp(int((x0 - left) / per), 0, w), px1 = std::clamp(int((x1 - left) / per) + 1, 0, w),
             py0 = std::clamp(int((top - y1) / per), 0, h), py1 = std::clamp(int((top - y0) / per) + 1, 0, h);
         soft = std::max(soft, per * 1.5f);
-        for (int y = py0; y < py1; ++y)
+        const float maxDist = (width > 0 ? width * .5f : 0.f) + soft * .5f + 1e-5f, maxDist2 = maxDist * maxDist,
+                    invSoft = 1.f / soft;
+        const uint8_t cr = uint8_t(rgb & 255), cg = uint8_t(rgb >> 8 & 255), cb = uint8_t(rgb >> 16 & 255);
+        const float fr = float(cr), fg = float(cg), fb = float(cb);
+        struct Active {
+            const Edge *e;
+            float dy2;
+        };
+        std::vector<Active> rowEdges;
+        std::vector<float> crossings;
+        rowEdges.reserve(edges.size());
+        crossings.reserve(edges.size());
+        for (int y = py0; y < py1; ++y) {
+            float cy = top - (float(y) + .5f) * per;
+            rowEdges.clear();
+            crossings.clear();
+            for (auto &e : edges) {
+                if (width <= 0 && ((e.ay > cy) != (e.by > cy)))
+                    crossings.push_back(e.bx + (cy - e.by) * e.invSlope);
+                float dyBox = cy < e.minY ? e.minY - cy : (cy > e.maxY ? cy - e.maxY : 0.f);
+                if (float dy2 = dyBox * dyBox; dy2 < maxDist2)
+                    rowEdges.push_back({&e, dy2});
+            }
+            if (rowEdges.empty() && crossings.empty())
+                continue;
+            if (width <= 0)
+                std::sort(crossings.begin(), crossings.end());
+            size_t ci = 0;
+            auto row = rgba.data() + size_t(y) * w * 4;
             for (int x = px0; x < px1; ++x) {
-                float cx = left + (float(x) + .5f) * per, cy = top - (float(y) + .5f) * per, best = 1e9f, along = 0;
+                float cx = left + (float(x) + .5f) * per;
                 bool in = false;
-                for (auto &[a, b, from, to] : edges) {
-                    float dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
-                    float t = len > 0 ? std::clamp(((cx - a.x) * dx + (cy - a.y) * dy) / len, 0.f, 1.f) : 0;
-                    float ex = cx - a.x - dx * t, ey = cy - a.y - dy * t, d = ex * ex + ey * ey;
+                if (width <= 0) {
+                    while (ci < crossings.size() && !(cx < crossings[ci]))
+                        ++ci;
+                    in = ((crossings.size() - ci) & 1) != 0;
+                }
+                float best = maxDist2, along = 0;
+                for (auto &[ep, dy2] : rowEdges) {
+                    if (ep->minX - maxDist > cx)
+                        break;
+                    if (cx > ep->maxX + maxDist || dy2 >= best)
+                        continue;
+                    float dxBox = cx < ep->minX ? ep->minX - cx : (cx > ep->maxX ? cx - ep->maxX : 0.f);
+                    if (dxBox * dxBox + dy2 >= best)
+                        continue;
+                    float t = ep->invLen > 0 ? std::clamp(((cx - ep->ax) * ep->dx + (cy - ep->ay) * ep->dy) * ep->invLen, 0.f, 1.f) : 0.f;
+                    float ex = cx - ep->ax - ep->dx * t, ey = cy - ep->ay - ep->dy * t, d = ex * ex + ey * ey;
                     if (d < best) {
                         best = d;
-                        along = from + (to - from) * t;
+                        along = ep->from + ep->dfrom * t;
                     }
-                    if ((a.y > cy) != (b.y > cy) && cx < (a.x - b.x) * (cy - b.y) / (a.y - b.y) + b.x)
-                        in = !in;
                 }
-                best = std::sqrt(best);
-                float half = width / 2 * (taper ? std::sqrt(std::max(0.f, 1 - (2 * along - 1) * (2 * along - 1))) : 1);
-                float inside = width > 0 ? half - best : in ? best : -best;
-                float a = std::clamp(inside / soft + .5f, 0.f, 1.f);
-                a = a * a * (3 - 2 * a) * strength;
-                if (a <= 0)
-                    continue;
+                float a;
+                if (best >= maxDist2) {
+                    if (width > 0 || !in)
+                        continue;
+                    a = strength;
+                } else {
+                    float dist = std::sqrt(best);
+                    float half = width * .5f * (taper ? std::sqrt(std::max(0.f, 1.f - (2.f * along - 1.f) * (2.f * along - 1.f))) : 1.f);
+                    float inside = width > 0 ? half - dist : in ? dist : -dist;
+                    a = std::clamp(inside * invSoft + .5f, 0.f, 1.f);
+                    a = a * a * (3.f - 2.f * a) * strength;
+                    if (a <= 0)
+                        continue;
+                }
                 // Over what is there, weighed by how much it covers.
-                auto p = rgba.data() + (size_t(y) * w + size_t(x)) * 4;
-                float old = float(p[3]) / 255, sum = a + old * (1 - a);
-                for (int c = 0; c < 3; ++c)
-                    p[c] = uint8_t((float(rgb >> (8 * c) & 255) * a + float(p[c]) * old * (1 - a)) / sum + .5f);
-                p[3] = uint8_t(sum * 255 + .5f);
+                auto p = row + size_t(x) * 4;
+                if (!p[3]) {
+                    p[0] = cr;
+                    p[1] = cg;
+                    p[2] = cb;
+                    p[3] = uint8_t(a * 255.f + .5f);
+                } else {
+                    float old = float(p[3]) * (1.f / 255.f), keep = old * (1.f - a), inv = 1.f / (a + keep);
+                    p[0] = uint8_t((fr * a + float(p[0]) * keep) * inv + .5f);
+                    p[1] = uint8_t((fg * a + float(p[1]) * keep) * inv + .5f);
+                    p[2] = uint8_t((fb * a + float(p[2]) * keep) * inv + .5f);
+                    p[3] = uint8_t((a + keep) * 255.f + .5f);
+                }
             }
+        }
     }
 
     void without(const Canvas &cut)
     {
         for (size_t i = 3; i < rgba.size(); i += 4)
-            rgba[i] = uint8_t(rgba[i] * (255 - cut.rgba[i]) / 255);
+            if (uint8_t c = cut.rgba[i])
+                rgba[i] = uint8_t(rgba[i] * (255 - c) / 255);
     }
 
     // Clear places keep the colour beside them, so that a smooth edge doesn't pick up black.
     void bleed()
     {
-        for (int pass = 0; pass < 4; ++pass)
-            for (int dir : {1, -1})
-                for (int i = 0; i < w * h; ++i) {
-                    int k = dir > 0 ? i : w * h - 1 - i, x = k % w, y = k / w;
-                    auto p = rgba.data() + size_t(k) * 4;
-                    if (p[3] || p[0] || p[1] || p[2])
+        auto filled = [](const uint8_t *p) { return (p[0] | p[1] | p[2] | p[3]) != 0; };
+        for (int pass = 0; pass < 4; ++pass) {
+            bool changed = false;
+            for (int y = 0; y < h; ++y) {
+                auto row = rgba.data() + size_t(y) * w * 4;
+                for (int x = 0; x < w; ++x) {
+                    auto p = row + size_t(x) * 4;
+                    if (filled(p))
                         continue;
-                    for (int from : {x ? k - 1 : k, x + 1 < w ? k + 1 : k, y ? k - w : k, y + 1 < h ? k + w : k}) {
-                        auto q = rgba.data() + size_t(from) * 4;
-                        if (q[3] || q[0] || q[1] || q[2]) {
-                            std::copy_n(q, 3, p);
-                            break;
-                        }
+                    const uint8_t *q = nullptr;
+                    if (x && filled(p - 4))
+                        q = p - 4;
+                    else if (x + 1 < w && filled(p + 4))
+                        q = p + 4;
+                    else if (y && filled(p - size_t(w) * 4))
+                        q = p - size_t(w) * 4;
+                    else if (y + 1 < h && filled(p + size_t(w) * 4))
+                        q = p + size_t(w) * 4;
+                    if (q) {
+                        std::copy_n(q, 3, p);
+                        changed = true;
                     }
                 }
+            }
+            for (int y = h - 1; y >= 0; --y) {
+                auto row = rgba.data() + size_t(y) * w * 4;
+                for (int x = w - 1; x >= 0; --x) {
+                    auto p = row + size_t(x) * 4;
+                    if (filled(p))
+                        continue;
+                    const uint8_t *q = nullptr;
+                    if (x && filled(p - 4))
+                        q = p - 4;
+                    else if (x + 1 < w && filled(p + 4))
+                        q = p + 4;
+                    else if (y && filled(p - size_t(w) * 4))
+                        q = p - size_t(w) * 4;
+                    else if (y + 1 < h && filled(p + size_t(w) * 4))
+                        q = p + size_t(w) * 4;
+                    if (q) {
+                        std::copy_n(q, 3, p);
+                        changed = true;
+                    }
+                }
+            }
+            if (!changed)
+                break;
+        }
     }
 };
 } // namespace face

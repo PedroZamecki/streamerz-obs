@@ -8,7 +8,7 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 
 set(made "${CMAKE_CURRENT_BINARY_DIR}/made")
-file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json"
+file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.json" "${CMAKE_CURRENT_SOURCE_DIR}/effects/*.json"
   "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.png" "${CMAKE_CURRENT_SOURCE_DIR}/looks/*.glb")
 add_custom_command(OUTPUT "${made}/weights.h" "${made}/mesh.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/face_model.py" "${STREAMERZ_FACE_MODELS}" "${made}"
@@ -16,10 +16,10 @@ add_custom_command(OUTPUT "${made}/weights.h" "${made}/mesh.h"
 add_custom_command(OUTPUT "${made}/people.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${STREAMERZ_FACE_MODELS}/selfie_segmenter_landscape.tflite" "${made}/people.h"
   DEPENDS "${PROJECT_SOURCE_DIR}/scripts/people_model.py" "${PROJECT_SOURCE_DIR}/scripts/face_model.py" VERBATIM)
-add_custom_command(OUTPUT "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h"
+add_custom_command(OUTPUT "${made}/messages.h" "${made}/thumbnails.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h"
   COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" "${made}"
-  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect dummy.bin compute.glsl ${looks} VERBATIM)
-add_custom_target(face-made DEPENDS "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h")
+  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/face_looks.py" draw.effect dummy.bin locale/en-US.ini locale/pt-BR.ini thumbnails.png compute.glsl ${looks} VERBATIM)
+add_custom_target(face-made DEPENDS "${made}/messages.h" "${made}/thumbnails.h" "${made}/weights.h" "${made}/mesh.h" "${made}/people.h" "${made}/looks.h" "${made}/art.h" "${made}/effect.h" "${made}/compute-text.h")
 
 add_library(face-inference STATIC inference.cpp texture.cpp)
 target_include_directories(face-inference SYSTEM PRIVATE "${STREAMERZ_FACE_MODELS}/../ncnn/src")
@@ -40,13 +40,17 @@ function(face_target name)
 endfunction()
 function(face_obs name)
   target_link_libraries(${name} PRIVATE face-inference Threads::Threads)
+  if(NOT name STREQUAL "drawn-camera")
+    target_link_libraries(${name} PRIVATE Qt6::Widgets)
+  endif()
+  target_compile_definitions(${name} PRIVATE QT_NO_KEYWORDS)
   if(STREAMERZ_OBS_SDK)
-    target_include_directories(${name} SYSTEM PRIVATE "${headers}" "${sdk}")
+    target_include_directories(${name} SYSTEM PRIVATE "${headers}" "${headers}/../frontend/api" "${sdk}")
     if(MSVC)
-      target_link_libraries(${name} PRIVATE "${sdk}/obs.lib")
+      target_link_libraries(${name} PRIVATE "${sdk}/obs.lib" "${sdk}/obs-frontend-api.lib")
     endif()
   else()
-    target_link_libraries(${name} PRIVATE OBS::libobs)
+    target_link_libraries(${name} PRIVATE OBS::libobs OBS::obs-frontend-api)
   endif()
   # The models on the graphics card.
   target_sources(${name} PRIVATE "${PROJECT_SOURCE_DIR}/face/compute.cpp")
@@ -101,7 +105,7 @@ if(STREAMERZ_OBS_TEST)
   foreach(part still moving cost)
     add_test(NAME inference-${part} COMMAND inference-test ${part})
   endforeach()
-  foreach(part life card people long "looks 1/3" "looks 2/3" "looks 3/3")
+  foreach(part life library effects card people long "looks 1/3" "looks 2/3" "looks 3/3")
     string(REPLACE " " ";" words "${part}")
     add_test(NAME "face ${part}" COMMAND face-test ${words} WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   endforeach()

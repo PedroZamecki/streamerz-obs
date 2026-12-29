@@ -184,7 +184,8 @@ void Card::dispatch(size_t from, size_t to)
         if (last != job.program)
             context->CSSetShader(programs[last = job.program], nullptr, 0);
         context->CSSetConstantBuffers(0, 1, &steps[i]);
-        context->Dispatch(job.step.groups(), job.step.outS, 1);
+        const unsigned gy = job.program == Told || (job.program == Norm && !job.step.size) ? 1u : job.step.outS;
+        context->Dispatch(job.step.groups(), gy, 1);
     }
 }
 
@@ -462,7 +463,8 @@ void Card::dispatch(size_t from, size_t to)
         if (last != job.program)
             glUseProgram(programs[last = job.program]);
         glBindBufferRange(GL_UNIFORM_BUFFER, 0, steps, GLintptr(i * stride), sizeof(Step));
-        glDispatchCompute(job.step.groups(), job.step.outS, 1);
+        const unsigned gy = job.program == Told || (job.program == Norm && !job.step.size) ? 1u : job.step.outS;
+        glDispatchCompute(job.step.groups(), gy, 1);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     }
 }

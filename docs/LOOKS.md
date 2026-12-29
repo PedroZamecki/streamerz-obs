@@ -13,6 +13,26 @@ can't open a file or run anything. One that isn't right is refused with the reas
 }
 ```
 
+## Import in OBS
+
+Choose **Import** in the Streamerz gallery. Pick a JSON file with any image or model next to it,
+or pick a GLB and choose an anchor such as Eyes or Forehead. The name makes the design's id. A new
+name adds a design; the name of one you imported before updates it, preview included, and keeps its
+shortcut. If the new files are refused, the old design stays. A look and an effect can't take each
+other's name. A design that is on keeps the old version until you take it off and put it on again.
+The gallery
+renders a preview on a mannequin before adding the design. JSON with `effect.duration` goes into
+Effects. All other designs, including a GLB on its own, go into Looks.
+
+OBS copies the design, the files it uses and a small preview into
+`plugin_config/streamerz-face/gallery` under its settings folder. You can move the originals.
+**Folder** shows the copies. Right-click an imported picture or use **Remove** to take it
+out of the gallery. Take the look off every source first. This deletes the gallery's copy, so keep
+your originals to import it again.
+
+For a design saved in Streamerz, use `obs_face` with `op: save_design` and `look: own:NAME`.
+Use the returned id with `add` for a look or `play` for an effect.
+
 ## Where things are
 
 Everything is in centimetres on a head that looks at you: right, up, and towards you. Some places on it:
@@ -204,3 +224,32 @@ Orbit, Veil and Corona are only examples.
 | [Corona](../examples/corona/look.json) | Change the arc of the band or the spring on a star. |
 
 To measure one, use `scripts/on-card.sh build/face-test bench 1920 1080 60 5 @face/looks/lynx.json`.
+
+## One-shot effects
+
+An effect is a look with an extra `effect` object. The same [schema](look.schema.json), local asset rules,
+particle emitters, 3D parts, GLB loader and keyframes apply. Start with
+[BONK](../face/effects/bonk.json), [Duck](../face/effects/duck.json), [Pie](../face/effects/pie.json),
+[Abduct](../face/effects/abduct.json) or [Tomato](../face/effects/tomato.json).
+
+```json
+{
+  "id": "pop",
+  "effect": {"duration": 1.5, "impact": 0.4, "stars": true},
+  "parts": [{"shape":"ball","at":[0,-1,8],"size":2,"color":"#ef235a","shine":1}],
+  "keys": [
+    {"seconds":0,"move":[-12,6,0],"scale":0.1},
+    {"seconds":0.4,"scale":1.3},
+    {"seconds":0.6,"scale":1},
+    {"seconds":1.5,"move":[13,-5,0],"scale":0.01}
+  ],
+  "magic":[{"what":"confetti","from":"nose","rate":30,"spread":120}]
+}
+```
+
+Duration is 0.25 to 30 seconds and includes all keys. The last key holds until the end.
+At impact (default 0), bends kick in and relax over 0.38 seconds, particles burst for 0.35 seconds,
+and optional stars circle the head. Use `model` with the file name of a rigid GLB instead of `parts`
+to animate a model. A GLB with its own animation uses its embedded keys. Files live beside the JSON.
+Import the JSON in the gallery and click its picture under Effects.
+There is no audio output. The video filter leaves the camera and microphone audio alone.

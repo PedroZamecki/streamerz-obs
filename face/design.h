@@ -82,25 +82,27 @@ inline void animate_look(Look &look, const Json &keys)
         throw std::runtime_error("keep the animation within 60 cm");
 }
 
+// Beside the look, else one that came with the gallery: a look started from there needs no copy.
+inline std::vector<uint8_t> local_asset(const std::string &path, const std::string &name)
+{
+    if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string::npos)
+        throw std::runtime_error("put the asset beside the look file and give its name");
+    auto file = asset_path(path).parent_path() / asset_path(name);
+    std::error_code error;
+    if (path.empty() || !std::filesystem::exists(std::filesystem::symlink_status(file, error)))
+        for (auto &art : packed)
+            if (name == art.name)
+                return std::vector<uint8_t>(art.data, art.data + art.size);
+    if (path.empty())
+        throw std::runtime_error("put the asset beside the look file and give its name");
+    if (std::filesystem::is_symlink(file))
+        throw std::runtime_error("use a file in the look folder");
+    return asset_bytes(asset_name(file), 8388608);
+}
+
 inline Look design(Json j, const std::string &path, const Json &input, int dye)
 {
     variables(j, input);
-    // Beside the look, else one that came with the gallery: a look started from there needs no copy.
-    auto local = [&](const std::string &name) {
-        if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string::npos)
-            throw std::runtime_error("put the asset beside the look file and give its name");
-        auto file = asset_path(path).parent_path() / asset_path(name);
-        std::error_code error;
-        if (path.empty() || !std::filesystem::exists(std::filesystem::symlink_status(file, error)))
-            for (auto &art : packed)
-                if (name == art.name)
-                    return std::vector<uint8_t>(art.data, art.data + art.size);
-        if (path.empty())
-            throw std::runtime_error("put the asset beside the look file and give its name");
-        if (std::filesystem::is_symlink(file))
-            throw std::runtime_error("use a file in the look folder");
-        return asset_bytes(asset_name(file), 8388608);
-    };
     auto look = j.checked([&] { return read_look(j, dye); });
     auto &pass = j["shader"];
     if (pass) {
@@ -121,10 +123,10 @@ inline Look design(Json j, const std::string &path, const Json &input, int dye)
     if (j["model"]) {
         if (j["image"] || j["parts"] || j["paint"])
             throw std::runtime_error("put a model in a separate layer");
-        Glb{}.load(look, local(j["model"].text), 100, look.on.still());
+        Glb{}.load(look, local_asset(path, j["model"].text), 100, look.on.still());
     }
     if (j["image"]) {
-        auto bytes = local(j["image"].text);
+        auto bytes = local_asset(path, j["image"].text);
         look.image = Texture::decode(bytes.data(), unsigned(bytes.size()));
         look.frames = unsigned(j["frames"].num(1, 1, 256));
         look.fps = j["fps"].num(12, 1, 60);
@@ -138,6 +140,15 @@ inline Look design(Json j, const std::string &path, const Json &input, int dye)
     j["keys"].checked([&] { animate_look(look, j["keys"]); });
     if (j["model"] && j["keys"])
         Glb::shadow(look);
+    if (auto &effect = j["effect"]; effect) {
+        if (effect.kind != Json::Map || effect["duration"].kind != Json::Number)
+            throw std::runtime_error("give effect.duration in seconds");
+        look.duration = effect["duration"].num(0, .25f, 30);
+        if (look.animation.duration > look.duration)
+            throw std::runtime_error("the effect ends before its last key");
+        look.impact = effect["impact"].num(0, 0, look.duration);
+        look.stars = effect["stars"].num(0, 0, 1) != 0;
+    }
     return look;
 }
 

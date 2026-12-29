@@ -46,6 +46,8 @@ struct Layer {
     Weak picture;                      // an image source of OBS, laid on the anchor
     std::shared_ptr<obs_source_t> own; // that source, when it was made for a file
     std::string asked;                 // as it was asked for, to tell it back
+    uint64_t started = 0;
+    float elapsed = 0, speed = 1;
     uint64_t end = 0;    // when it goes by itself, or 0
     uint64_t left = 0;   // since when it is on its way out, or 0
 };
@@ -89,12 +91,25 @@ struct Buffer {
         }
         return vertices && (!index || indices);
     }
-    void set(size_t i, Point p, uint32_t color, float a, float b, float c, float d) const
+    struct Writer {
+        vec3 *points;
+        uint32_t *colors;
+        vec4 *uv;
+        void set(size_t i, Point p, uint32_t color, float a, float b, float c, float d) const
+        {
+            vec3_set(points + i, p.x, p.y, p.z);
+            colors[i] = color;
+            vec4_set(uv + i, a, b, c, d);
+        }
+    };
+    Writer writer() const
     {
         auto data = gs_vertexbuffer_get_data(vertices);
-        vec3_set(data->points + i, p.x, p.y, p.z);
-        data->colors[i] = color;
-        vec4_set(static_cast<vec4 *>(data->tvarray[0].array) + i, a, b, c, d);
+        return {data->points, data->colors, static_cast<vec4 *>(data->tvarray[0].array)};
+    }
+    void set(size_t i, Point p, uint32_t color, float a, float b, float c, float d) const
+    {
+        writer().set(i, p, color, a, b, c, d);
     }
     void draw(size_t count = 0) const
     {
@@ -122,6 +137,7 @@ struct Particle {
     float age = 0, life = 1, size = 1, angle = 0, spin = 0;
     uint32_t color = 0;
     Kind kind = Heart;
+    uint64_t shot = 0;
 };
 
 // One face on the screen, as drawn: it fades in and out by itself, and things on it sway behind its movement.
@@ -167,7 +183,6 @@ class Scene
     };
     std::map<std::string, Made> made;
     std::vector<Particle> particles;
-    std::array<float, points> facing{};
     unsigned random = 1;
     float w = 0, h = 0, time = 0, dt = 0;
 
@@ -177,43 +192,56 @@ class Scene
         return float(random >> 8) / 16777216;
     }
     // libobs forgets every value at the end of a technique, so they are kept here and given to each.
+    enum Param : unsigned {
+        P_image, P_tint, P_cover, P_room, P_turn0, P_turn1, P_turn2, P_rotation, P_anchor, P_place, P_swing, P_texel,
+        P_redRow, P_greenRow, P_blueRow, P_waveRow, P_gainRow, P_tone, P_dye, P_behind, P_light, P_strength, P_time,
+        P_edge, P_size, P_count
+    };
+    static constexpr const char *paramNames[P_count] = {
+        "image", "tint", "cover", "room", "turn0", "turn1", "turn2", "rotation", "anchor", "place", "swing", "texel",
+        "redRow", "greenRow", "blueRow", "waveRow", "gainRow", "tone", "dye", "behind", "light", "strength", "time",
+        "edge", "size"};
     struct Value {
         std::array<float, 4> number{};
         unsigned count = 0;
         gs_texture_t *texture = nullptr;
     };
-    std::map<std::string, std::pair<gs_eparam_t *, Value>> values;
-    void keep(const char *name, Value v)
+    std::array<gs_eparam_t *, P_count> params{};
+    std::array<Value, P_count> values{};
+    uint32_t activeParams = 0;
+    void keep(Param p, Value v)
     {
-        auto &to = values[name];
-        if (!to.first)
-            to.first = gs_effect_get_param_by_name(effect, name);
-        to.second = v;
+        values[p] = v;
+        activeParams |= 1u << p;
     }
-    void set(const char *name, float v) { keep(name, {{v}, 1}); }
-    void set(const char *name, float x, float y, float z, float w4) { keep(name, {{x, y, z, w4}, 4}); }
-    void sized(float x, float y) { keep("size", {{x, y}, 2}); }
-    void set(const char *name, gs_texture_t *t) { keep(name, {{}, 0, t}); }
+    void set(Param p, float v) { keep(p, {{v}, 1}); }
+    void set(Param p, float x, float y, float z, float w4) { keep(p, {{x, y, z, w4}, 4}); }
+    void sized(float x, float y) { keep(P_size, {{x, y}, 2}); }
+    void set(Param p, gs_texture_t *t) { keep(p, {{}, 0, t}); }
     // All of the current target.
     void whole(const char *technique, unsigned tw, unsigned th)
     {
         sized(float(tw), float(th));
+        auto out = square.writer();
         for (unsigned k = 0; k < 4; ++k) {
             float u = float(k & 1), v = float(k >> 1);
-            square.set(k, {u * float(tw), v * float(th), 0}, 0xffffffff, u, v, 0, 0);
+            out.set(k, {u * float(tw), v * float(th), 0}, 0xffffffff, u, v, 0, 0);
         }
         gs_vertexbuffer_flush(square.vertices);
         with(technique, [&] { square.draw(6); });
     }
     template <typename Draw> void with(const char *technique, Draw &&draw)
     {
-        for (auto &[_, v] : values) {
-            auto &[to, value] = v;
-            auto &n = value.number;
+        for (uint32_t mask = activeParams; mask; mask &= mask - 1) {
+            unsigned i = 0;
+            uint32_t bit = mask & (~mask + 1);
+            while (bit >>= 1)
+                ++i;
+            auto &value = values[i];
             if (value.count)
-                gs_effect_set_val(to, n.data(), value.count * sizeof(float));
+                gs_effect_set_val(params[i], value.number.data(), value.count * sizeof(float));
             else
-                gs_effect_set_texture(to, value.texture ? value.texture : nothing);
+                gs_effect_set_texture(params[i], value.texture ? value.texture : nothing);
         }
         while (gs_effect_loop(effect, technique))
             draw();
@@ -232,6 +260,8 @@ class Scene
             bfree(error);
             return false;
         }
+        for (unsigned i = 0; i < P_count; ++i)
+            params[i] = gs_effect_get_param_by_name(effect, paramNames[i]);
         std::vector<uint32_t> index(mesh_indices, mesh_indices + mesh_triangles * 3);
         bool ok = mesh.create(mesh_points, index.data(), index.size(), false, true);
         Mesh skull;
@@ -310,19 +340,24 @@ class Scene
         return a.mean([&](unsigned i) { return f.on[i]; });
     }
 
-    Bending bending(const Shown &f, unsigned face, const std::vector<Layer> &layers)
+    Bending bending(const Shown &f, unsigned face, const std::vector<Layer> &layers, const std::vector<Made *> &active)
     {
         Bending out;
         // From the side there is nothing left to press flat.
         float front = std::clamp(((f.pose.turn * Point{0, 0, 1}).z - .25f) / .35f, 0.f, 1.f);
-        for (auto &l : layers) {
-            auto it = made.find(l.key);
-            if (it == made.end())
+        for (size_t li = 0; li < layers.size(); ++li) {
+            auto *mp = active[li];
+            if (!mp || mp->look->bends.empty())
                 continue;
-            auto &m = it->second;
+            auto &l = layers[li];
+            auto &m = *mp;
             for (size_t i = 0; i < m.look->bends.size(); ++i) {
                 auto &b = m.look->bends[i];
                 float k = l.options.opacity * f.here.soft() * m.when[face].soft() * front * m.bends[face][i].soft();
+                if (l.look->duration) {
+                    float age = l.elapsed - l.look->impact;
+                    k *= age < 0 ? 0.f : std::max(0.f, 1.f - age * 2.6f);
+                }
                 if (k <= 0)
                     continue;
                 auto at = f.pose.at(live(f, b.at));
@@ -339,9 +374,9 @@ class Scene
         auto &p = f.pose;
         Point x = p.turn.back() * Point{1, 0, 0} * p.scale, y = p.turn.back() * Point{0, 1, 0} * p.scale,
               z = p.turn.back() * Point{0, 0, 1} * p.scale;
-        set("turn0", x.x, x.y, x.z, p.origin.x);
-        set("turn1", y.x, y.y, y.z, p.origin.y);
-        set("turn2", z.x, z.y, z.z, 0);
+        set(P_turn0, x.x, x.y, x.z, p.origin.x);
+        set(P_turn1, y.x, y.y, y.z, p.origin.y);
+        set(P_turn2, z.x, z.y, z.z, 0);
         Point still, at;
         float angle = 0;
         if (look) {
@@ -358,7 +393,7 @@ class Scene
         Turn rotation;
         if (look && look->animation.duration > 0) {
             auto &a = look->animation;
-            float t = std::fmod(time, a.duration);
+            float t = look->duration && l ? l->elapsed : std::fmod(time, a.duration);
             if (!a.translation.keys.empty())
                 at = at + a.translation.at(t).value * size;
             if (!a.scale.keys.empty())
@@ -368,41 +403,62 @@ class Scene
                 rotation = {k.w, k.value.x, k.value.y, k.value.z};
             }
         }
-        set("rotation", rotation.x, rotation.y, rotation.z, rotation.w);
-        set("anchor", still.x, still.y, still.z, size);
-        set("place", at.x, at.y, at.z, angle);
+        set(P_rotation, rotation.x, rotation.y, rotation.z, rotation.w);
+        set(P_anchor, still.x, still.y, still.z, size);
+        set(P_place, at.x, at.y, at.z, angle);
         auto s = p.turn.back() * f.swing;
-        set("swing", s.x, s.y, s.z, p.scale);
+        set(P_swing, s.x, s.y, s.z, p.scale);
     }
 
-    void paints(const Shown &f, unsigned face, const Bending &bends, gs_texture_t *image, const std::vector<Layer> &layers)
+    static const std::array<Point, mesh_points> &uvs()
+    {
+        static const auto all = [] {
+            std::array<Point, mesh_points> out{};
+            for (unsigned i = 0; i < mesh_points; ++i)
+                out[i] = Canvas::place(flat(canonical(i)));
+            return out;
+        }();
+        return all;
+    }
+
+    void paints(const Shown &f, unsigned face, const Bending &bends, gs_texture_t *image, const std::vector<Layer> &layers,
+                const std::vector<Made *> &active)
     {
         bool any = false;
-        for (auto &l : layers)
-            if (auto it = made.find(l.key); it != made.end())
-                for (auto t : it->second.paint)
+        for (auto *mp : active)
+            if (mp)
+                for (auto t : mp->paint)
                     any |= t != nullptr;
         if (!any)
             return;
+        auto basis = f.pose.basis();
+        auto rz = f.pose.turn.back() * Point{0, 0, 1};
+        auto &nrm = normals();
+        auto &edge = rim();
+        auto &uv = uvs();
+        const float invW = 1.f / w, invH = 1.f / h;
+        const bool hasBends = !bends.all.empty();
+        auto out = mesh.writer();
         for (unsigned i = 0; i < mesh_points; ++i) {
-            auto at = f.pose.at(f.on[i]), seen = bends.to(at), place = Canvas::place(flat(canonical(i)));
-            auto k = std::clamp(facing[i], 0.f, 1.f);
-            mesh.set(i, {seen.x, seen.y, 0}, 0xffffffu | uint32_t(k * 255) << 24, place.x, place.y, at.x / w, at.y / h);
+            auto at = basis.at(f.on[i]), seen = hasBends ? bends.to(at) : at;
+            float k = std::clamp((rz.dot(nrm[i]) - .06f) / .24f, 0.f, 1.f) * edge[i];
+            out.set(i, {seen.x, seen.y, 0}, 0xffffffu | uint32_t(k * 255) << 24, uv[i].x, uv[i].y, at.x * invW, at.y * invH);
         }
         gs_vertexbuffer_flush(mesh.vertices);
-        set("image", image);
+        set(P_image, image);
+        const float reach = f.pose.scale * .30f;
+        set(P_texel, reach * invW, 0, 0, reach * invH);
         for (int kind : {2, 0, 1})
-            for (auto &l : layers) {
-                auto it = made.find(l.key);
-                if (it == made.end() || !it->second.paint[size_t(kind)])
+            for (size_t li = 0; li < layers.size(); ++li) {
+                auto *mp = active[li];
+                if (!mp || !mp->paint[size_t(kind)])
                     continue;
-                float k = l.options.opacity * f.here.soft() * it->second.when[face].soft();
+                auto &l = layers[li];
+                float k = l.options.opacity * f.here.soft() * mp->when[face].soft();
                 if (k <= 0)
                     continue;
-                set("strength", k);
-                set(kind == 1 ? "cover" : "tint", it->second.paint[size_t(kind)]);
-                float reach = f.pose.scale * .30f;
-                set("texel", reach / w, 0, 0, reach / h);
+                set(P_strength, k);
+                set(kind == 1 ? P_cover : P_tint, mp->paint[size_t(kind)]);
                 if (kind == 0)
                     gs_blend_function_separate(GS_BLEND_DSTCOLOR, GS_BLEND_ZERO, GS_BLEND_ZERO, GS_BLEND_ONE);
                 with(kind == 2 ? "Soften" : kind == 0 ? "Tint" : "Cover", [&] { mesh.draw(); });
@@ -411,26 +467,31 @@ class Scene
     }
 
     // Solid shapes are drawn aside, larger than they are shown for smooth edges, with a depth of their own.
-    bool solid(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers, float &x0, float &y0, float &x1, float &y1, unsigned &tw, unsigned &th)
+    bool solid(const std::array<Shown, limit> &faces, const std::vector<Layer> &layers, const std::vector<Made *> &active,
+               float &x0, float &y0, float &x1, float &y1, unsigned &tw, unsigned &th)
     {
         x0 = y0 = 1e9f;
         x1 = y1 = -1e9f;
-        for (unsigned i = 0; i < limit; ++i)
-            for (auto &l : layers) {
-                auto it = made.find(l.key);
-                auto &f = faces[i];
-                if (it == made.end() || f.here.value <= 0 || it->second.when[i].value <= 0)
+        for (unsigned i = 0; i < limit; ++i) {
+            auto &f = faces[i];
+            if (f.here.value <= 0)
+                continue;
+            for (size_t li = 0; li < layers.size(); ++li) {
+                auto *mp = active[li];
+                if (!mp || mp->when[i].value <= 0)
                     continue;
-                float reach = l.picture ? 9 : it->second.look->reach;
+                auto &l = layers[li];
+                float reach = l.picture ? 9 : mp->look->reach;
                 if (reach <= 0)
                     continue;
-                auto at = f.pose.at(live(f, it->second.look->on) + Point{l.options.x, l.options.y, 0} * 8.9f);
+                auto at = f.pose.at(live(f, mp->look->on) + Point{l.options.x, l.options.y, 0} * 8.9f);
                 reach = (reach * l.options.size * 1.25f + 1.f) * f.pose.scale;
                 x0 = std::min(x0, at.x - reach);
                 x1 = std::max(x1, at.x + reach);
                 y0 = std::min(y0, at.y - reach);
                 y1 = std::max(y1, at.y + reach);
             }
+        }
         x0 = std::max(0.f, std::floor(x0));
         y0 = std::max(0.f, std::floor(y0));
         x1 = std::min(w, std::ceil(x1));
@@ -466,30 +527,34 @@ class Scene
             auto &f = faces[i];
             if (f.here.value <= 0)
                 continue;
+            auto out = hidden.writer();
             for (unsigned k = 0; k < mesh_points; ++k) {
                 // A little inside, so that what lies on the skin shows.
                 auto p = f.on[k];
                 p.z -= .35f;
-                hidden.set(k, p, 0, 0, 0, 0, 0);
+                out.set(k, p, 0, 0, 0, 0, 0);
             }
             gs_vertexbuffer_flush(hidden.vertices);
             head(f, nullptr, nullptr, 1);
-            set("strength", 0.f);
+            set(P_strength, 0.f);
             gs_enable_color(false, false, false, false);
             with("Solid", [&] { hidden.draw(); });
             gs_enable_color(true, true, true, true);
             for (bool clear : {false, true})
-                for (auto &l : layers) {
-                    auto it = made.find(l.key);
-                    if (it == made.end())
+                for (size_t li = 0; li < layers.size(); ++li) {
+                    auto *mp = active[li];
+                    if (!mp)
                         continue;
-                    auto &m = it->second;
+                    auto &l = layers[li];
+                    auto &m = *mp;
                     auto &buffer = clear ? m.clear : m.solid;
                     float k = l.options.opacity * f.here.soft() * std::min(1.f, m.when[i].value * 3);
                     if (k <= 0)
                         continue;
+                    if (!buffer.vertices && !(clear && (m.picture || m.sheet)))
+                        continue;
                     head(f, &l, m.look.get(), .55f + .45f * m.when[i].pop() * f.here.pop());
-                    set("strength", k);
+                    set(P_strength, k);
                     if (buffer.vertices)
                         with("Solid", [&] { buffer.draw(); });
                     if (clear && (m.picture || m.sheet))
@@ -511,14 +576,15 @@ class Scene
         auto frame = unsigned(time * m.look->fps) % count;
         float a = float(gs_texture_get_width(texture)) / count, b = float(gs_texture_get_height(texture)), most = std::max(a, b);
         auto still = m.look->on.still();
+        auto out = billboard.writer();
         for (unsigned i = 0; i < 4; ++i) {
             float x = float(i & 1), y = float(i >> 1);
-            billboard.set(i, still + Point{(x - .5f) * 8.9f * a / most, (.5f - y) * 8.9f * b / most, 1.2f}, 0xffffffff, (frame + x) / count, y, 0, 0);
+            out.set(i, still + Point{(x - .5f) * 8.9f * a / most, (.5f - y) * 8.9f * b / most, 1.2f}, 0xffffffff, (frame + x) / count, y, 0, 0);
         }
         gs_vertexbuffer_flush(billboard.vertices);
-        set("tint", texture);
+        set(P_tint, texture);
         auto c = l.options.dye < 0 ? 0xffffffu : unsigned(l.options.dye);
-        set("dye", float(c & 255) / 255, float(c >> 8 & 255) / 255, float(c >> 16 & 255) / 255, 1);
+        set(P_dye, float(c & 255) / 255, float(c >> 8 & 255) / 255, float(c >> 16 & 255) / 255, 1);
         with("Picture", [&] { billboard.draw(); });
     }
 
@@ -552,6 +618,8 @@ class Scene
 
     void release(Made &m, unsigned i, const Shown &f, const Layer &l)
     {
+        if (l.look->duration && (l.elapsed < l.look->impact || l.elapsed > l.look->impact + .35f))
+            return;
         for (size_t k = 0; k < m.look->magic.size(); ++k) {
             auto &g = m.look->magic[k];
             if (g.what >= Rainbow || m.magic[i][k].value <= 0 || !m.when[i].value || !f.serial)
@@ -572,6 +640,7 @@ class Scene
                 p.spin = (chance() - .5f) * 2.4f;
                 p.color = g.colors[std::min(size_t(chance() * float(g.colors.size())), g.colors.size() - 1)];
                 p.kind = g.what;
+                p.shot = l.started;
                 particles.push_back(p);
             }
             m.due[i][k] = std::min(m.due[i][k], 1.f);
@@ -587,6 +656,8 @@ class Scene
                 if (auto it = made.find(l.key); it != made.end() && faces[i].here.value > 0)
                     release(it->second, i, faces[i], l);
         for (auto &p : particles) {
+            if (p.shot && std::none_of(layers.begin(), layers.end(), [&](auto &l) { return l.started == p.shot; }))
+                p.age = p.life;
             p.age += dt;
             p.speed.y += p.speed.z * dt;
             p.speed.x *= 1 - std::min(1.f, .5f * dt);
@@ -612,17 +683,42 @@ class Scene
                         stream(faces[i], m.look->magic[k], m.magic[i][k].value * m.when[i].value, l);
             }
         fly(faces, layers);
-        size_t n = 0;
-        for (auto &p : particles) {
-            float t = p.age / p.life, in = std::min(1.f, p.age * 7), out = std::clamp((1 - t) * 4, 0.f, 1.f);
-            float size = p.size * (p.kind == Spark ? std::sin(t * 3.1416f) : in * (2 - in)), c = std::cos(p.angle) * size, s = std::sin(p.angle) * size;
-            auto color = p.color | uint32_t(out * 255) << 24;
-            for (unsigned k = 0; k < 4; ++k) {
-                float u = k & 1 ? 1.f : -1.f, v = k & 2 ? -1.f : 1.f;
-                spark.set(n * 4 + k, {p.at.x + c * u - s * -v, p.at.y + s * u - c * v, 0}, color, u, v, float(p.kind), p.age + p.spin);
-            }
-            ++n;
+        // Orbit the head in its own coordinate system. These stars live for one draw.
+        auto before = particles.size();
+        for (auto &l : layers) {
+            float age = l.elapsed - l.look->impact;
+            if (!l.look->stars || age < 0 || l.left)
+                continue;
+            for (auto &f : faces)
+                if (f.here.value > 0)
+                    for (int j = 0; j < 5 && particles.size() < sparks; ++j) {
+                        float angle = age * 5 + j * 1.256637f;
+                        Particle p;
+                        p.kind = Star;
+                        p.at = f.pose.at({9 * std::cos(angle), 10 + 1.8f * std::sin(angle), 6 * std::sin(angle)});
+                        p.age = .25f;
+                        p.size = f.pose.scale * (1.4f + .44f * std::sin(angle)) * f.here.value * l.options.size *
+                                 std::clamp((l.look->duration - l.elapsed) * 4, 0.f, 1.f);
+                        p.angle = age * 4 + j;
+                        p.color = j % 2 ? 0x53dcff : 0x2baaff;
+                        particles.push_back(p);
+                    }
         }
+        size_t n = 0;
+        if (!particles.empty()) {
+            auto out = spark.writer();
+            for (auto &p : particles) {
+                float t = p.age / p.life, in = std::min(1.f, p.age * 7), outA = std::clamp((1 - t) * 4, 0.f, 1.f);
+                float size = p.size * (p.kind == Spark ? std::sin(t * 3.1416f) : in * (2 - in)), c = std::cos(p.angle) * size, s = std::sin(p.angle) * size;
+                auto color = p.color | uint32_t(outA * 255) << 24;
+                for (unsigned k = 0; k < 4; ++k) {
+                    float u = k & 1 ? 1.f : -1.f, v = k & 2 ? -1.f : 1.f;
+                    out.set(n * 4 + k, {p.at.x + c * u - s * -v, p.at.y + s * u - c * v, 0}, color, u, v, float(p.kind), p.age + p.spin);
+                }
+                ++n;
+            }
+        }
+        particles.resize(before);
         if (n) {
             gs_vertexbuffer_flush(spark.vertices);
             with("Shape", [&] { spark.draw(n * 6); });
@@ -660,6 +756,7 @@ class Scene
             p.y += -to.y * long_ * t * out + long_ * (fire ? .80f * t : .28f * t + .72f * t * t);
             return p;
         };
+        auto out = ribbon.writer();
         for (unsigned i = 0; i <= strip; ++i) {
             float t = float(i) / strip;
             auto p = at(t), d = at(t + .02f) - at(std::max(0.f, t - .02f));
@@ -671,12 +768,12 @@ class Scene
                 half *= 1 + .04f * std::sin(t * 9 - time * 6);
             for (unsigned k = 0; k < 2; ++k) {
                 auto q = p + across * (k ? half : -half);
-                ribbon.set(i * 2 + k, {q.x, q.y, 0}, 0xffffffff, float(k), t, 0, fire ? .35f + .65f * shown : shown * 1.12f);
+                out.set(i * 2 + k, {q.x, q.y, 0}, 0xffffffff, float(k), t, 0, fire ? .35f + .65f * shown : shown * 1.12f);
             }
         }
         gs_vertexbuffer_flush(ribbon.vertices);
-        set("time", time);
-        set("strength", l.options.opacity * f.here.soft() * std::min(1.f, shown * 4));
+        set(P_time, time);
+        set(P_strength, l.options.opacity * f.here.soft() * std::min(1.f, shown * 4));
         with(fire ? "Fire" : "Rainbow", [&] { ribbon.draw(); });
     }
 
@@ -700,7 +797,9 @@ class Scene
         nothing = nullptr;
         made_ = false;
         solidW = solidH = 0;
-        values.clear();
+        params = {};
+        values = {};
+        activeParams = 0;
         particles.clear();
     }
 
@@ -709,21 +808,33 @@ class Scene
     {
         if (!prepare())
             return false;
-        set("image", image);
+        auto out = square.writer();
+        bool any = false;
+        const float invW = 1.f / float(iw), invH = 1.f / float(ih);
+        for (unsigned i = 0; i <= faces; ++i) {
+            auto &c = i ? crops[i - 1] : wide;
+            if (!(c.side > 0))
+                continue;
+            any = true;
+            float size = i ? crop_size : wide_size, y = i ? float(wide_size + (i - 1) * crop_size) : 0;
+            for (unsigned k = 0; k < 4; ++k) {
+                float u = float(k & 1), v = float(k >> 1);
+                auto p = c.map(u - .5f, v - .5f);
+                out.set(i * 4 + k, {u * size, y + v * size, 0}, 0xffffffff, p.x * invW, p.y * invH, 0, 0);
+            }
+        }
+        if (!any)
+            return true;
+        gs_vertexbuffer_flush(square.vertices);
+        set(P_image, image);
         sized(1, 1);
         for (unsigned i = 0; i <= faces; ++i) {
             auto &c = i ? crops[i - 1] : wide;
             if (!(c.side > 0))
                 continue;
-            float size = i ? crop_size : wide_size, y = i ? float(wide_size + (i - 1) * crop_size) : 0;
-            for (unsigned k = 0; k < 4; ++k) {
-                float u = float(k & 1), v = float(k >> 1);
-                auto p = c.map(u - .5f, v - .5f);
-                square.set(i * 4 + k, {u * size, y + v * size, 0}, 0xffffffff, p.x / float(iw), p.y / float(ih), 0, 0);
-            }
+            float size = i ? crop_size : wide_size;
             auto right = c.map(1 / size, 0) - c.map(0, 0), down = c.map(0, 1 / size) - c.map(0, 0);
-            set("texel", right.x / float(iw), right.y / float(ih), down.x / float(iw), down.y / float(ih));
-            gs_vertexbuffer_flush(square.vertices);
+            set(P_texel, right.x * invW, right.y * invH, down.x * invW, down.y * invH);
             with("Cut", [&] {
                 gs_load_vertexbuffer(square.vertices);
                 gs_load_indexbuffer(square.indices);
@@ -736,19 +847,19 @@ class Scene
     // The tone of the whole picture, drawn where the caller set out to.
     void toned(gs_texture_t *image, const Tone &t, const PixelPass &pass, double seconds)
     {
-        set("image", image);
-        set("tone", t.gray, t.warm, t.contrast, t.bright);
-        set("edge", t.edge);
+        set(P_image, image);
+        set(P_tone, t.gray, t.warm, t.contrast, t.bright);
+        set(P_edge, t.edge);
         if (pass) {
-            auto row = [&](const char *key, const std::array<float, 4> &r) { set(key, r[0], r[1], r[2], r[3]); };
-            row("redRow", pass.red);
-            row("greenRow", pass.green);
-            row("blueRow", pass.blue);
+            auto row = [&](Param key, const std::array<float, 4> &r) { set(key, r[0], r[1], r[2], r[3]); };
+            row(P_redRow, pass.red);
+            row(P_greenRow, pass.green);
+            row(P_blueRow, pass.blue);
             // Where the wave is by now, worked out here: a float in the shader gets coarse on a long stream.
             auto &v = pass.wave;
-            set("waveRow", v[0], v[1], 0, float(std::fmod(v[2] * seconds + v[3], 6.283185307179586)));
-            row("gainRow", pass.gain);
-            set("strength", pass.strength);
+            set(P_waveRow, v[0], v[1], 0, float(std::fmod(v[2] * seconds + v[3], 6.283185307179586)));
+            row(P_gainRow, pass.gain);
+            set(P_strength, pass.strength);
         }
         whole(pass ? "Custom" : "Tone", gs_texture_get_width(image), gs_texture_get_height(image));
     }
@@ -756,38 +867,39 @@ class Scene
     // For what is behind a person (behind.h): the small picture for the model,
     void shrunk(gs_texture_t *image, unsigned tw, unsigned th)
     {
-        set("image", image);
-        set("texel", 1 / float(tw), 0, 0, 1 / float(th));
+        set(P_image, image);
+        set(P_texel, 1 / float(tw), 0, 0, 1 / float(th));
         whole("Cut", tw, th);
     }
     // the room without the people,
     void emptied(gs_texture_t *image, gs_texture_t *mask, unsigned tw, unsigned th)
     {
-        set("image", image);
-        set("cover", mask);
-        set("texel", .5f / float(tw), 0, 0, .5f / float(th));
+        set(P_image, image);
+        set(P_cover, mask);
+        set(P_texel, .5f / float(tw), 0, 0, .5f / float(th));
         whole("Emptied", tw, th);
     }
     // the same out of focus, one way at a time,
     void blurred(gs_texture_t *image, unsigned tw, unsigned th, float across, float down)
     {
-        set("image", image);
-        set("texel", across, down, 0, 0);
+        set(P_image, image);
+        set(P_texel, across, down, 0, 0);
         whole("Blurred", tw, th);
     }
     // and the people in front of it.
     void behind(gs_texture_t *image, gs_texture_t *copy, gs_texture_t *mask, gs_texture_t *room, const Backdrop &of, unsigned tw, unsigned th)
     {
-        set("image", image);
-        set("tint", copy);
-        set("cover", mask);
-        set("room", room);
-        set("texel", 1 / 256.f, 1 / 144.f, 0, 0);
-        set("behind", of.clear, of.blur, of.dim, of.gray);
+        set(P_image, image);
+        set(P_tint, copy);
+        set(P_cover, mask);
+        set(P_room, room);
+        set(P_texel, 1 / 256.f, 1 / 144.f, 0, 0);
+        set(P_behind, of.clear, of.blur, of.dim, of.gray);
         whole("Behind", tw, th);
         // Not ours to keep.
-        for (auto name : {"tint", "cover", "room"})
-            set(name, nullptr);
+        set(P_tint, nullptr);
+        set(P_cover, nullptr);
+        set(P_room, nullptr);
     }
 
     bool ready() { return prepare(); }
@@ -842,13 +954,21 @@ class Scene
                     m.magic[i][k].step(on(m.look->magic[k].when, faces[i].active), dt, .30f);
             }
         }
+        bool anySolid = false;
         for (auto it = made.begin(); it != made.end();) {
             if (it->second.used) {
+                anySolid |= it->second.solid.vertices != nullptr || it->second.clear.vertices != nullptr ||
+                            it->second.picture != nullptr || it->second.sheet != nullptr;
                 ++it;
             } else {
                 it->second.clearAll();
                 it = made.erase(it);
             }
+        }
+        if (!anySolid && solids) {
+            gs_texrender_destroy(solids);
+            solids = nullptr;
+            solidW = solidH = 0;
         }
     }
 
@@ -868,16 +988,22 @@ class Scene
     {
         w = width;
         h = height;
-        set("light", light);
+        std::vector<Made *> active(layers.size());
+        for (size_t i = 0; i < layers.size(); ++i) {
+            auto it = made.find(layers[i].key);
+            active[i] = it == made.end() ? nullptr : &it->second;
+        }
+        set(P_light, light);
         sized(w, h);
         gs_blend_state_push();
         gs_enable_blending(true);
         gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        const float invW = 1.f / w, invH = 1.f / h;
         for (unsigned i = 0; i < limit; ++i) {
             auto &f = faces[i];
             if (f.here.value <= 0)
                 continue;
-            auto bends = bending(f, i, layers);
+            auto bends = bending(f, i, layers, active);
             if (!bends.all.empty()) {
                 float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
                 for (auto &b : bends.all) {
@@ -892,32 +1018,33 @@ class Scene
                 x1 = std::min(x1, w);
                 y1 = std::min(y1, h);
                 if (x1 > x0 && y1 > y0) {
+                    auto out = bent.writer();
+                    const float dx = (x1 - x0) / grid, dy = (y1 - y0) / grid;
                     for (unsigned y = 0; y <= grid; ++y)
                         for (unsigned x = 0; x <= grid; ++x) {
-                            Point p{x0 + (x1 - x0) * float(x) / grid, y0 + (y1 - y0) * float(y) / grid, 0};
+                            Point p{x0 + dx * float(x), y0 + dy * float(y), 0};
                             auto from = bends.from(p);
-                            bent.set(size_t(y) * (grid + 1) + x, p, 0xffffffff, from.x / w, from.y / h, 0, 0);
+                            out.set(size_t(y) * (grid + 1) + x, p, 0xffffffff, from.x * invW, from.y * invH, 0, 0);
                         }
                     gs_vertexbuffer_flush(bent.vertices);
-                    set("image", image);
+                    set(P_image, image);
                     with("Plain", [&] { bent.draw(); });
                 }
             }
-            for (unsigned k = 0; k < mesh_points; ++k)
-                facing[k] = std::clamp(((f.pose.turn * normals()[k]).z - .06f) / .24f, 0.f, 1.f) * rim()[k];
-            paints(f, i, bends, image, layers);
+            paints(f, i, bends, image, layers, active);
         }
         float x0, y0, x1, y1;
         unsigned tw, th;
         gs_matrix_push();
-        const bool drawn = solid(faces, layers, x0, y0, x1, y1, tw, th);
+        const bool drawn = solid(faces, layers, active, x0, y0, x1, y1, tw, th);
         gs_matrix_pop();
         if (drawn) {
             auto texture = gs_texrender_get_texture(solids);
-            set("image", texture);
+            set(P_image, texture);
+            auto out = square.writer();
             for (unsigned k = 0; k < 4; ++k) {
                 float u = float(k & 1), v = float(k >> 1);
-                square.set(k, {x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, 0}, 0xffffffff, u, v, 0, 0);
+                out.set(k, {x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, 0}, 0xffffffff, u, v, 0, 0);
             }
             // Four points of the larger drawing to one of the picture.
             gs_vertexbuffer_flush(square.vertices);

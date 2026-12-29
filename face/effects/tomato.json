@@ -1,0 +1,149 @@
+{
+  "id": "tomato",
+  "group": "magic",
+  "on": "eyes",
+  "effect": {
+    "duration": 2.4,
+    "impact": 0.54,
+    "stars": false
+  },
+  "keys": [
+    {
+      "seconds": 0,
+      "move": [-20, 3, 0],
+      "turn": [0, 0, 135],
+      "scale": 0.1
+    },
+    {
+      "seconds": 0.27,
+      "move": [-12, 6, 0],
+      "turn": [0, 0, 90],
+      "scale": 0.7
+    },
+    {
+      "seconds": 0.54,
+      "move": [0, 0, 0],
+      "turn": [0, 0, 0],
+      "scale": 1.1
+    },
+    {
+      "seconds": 0.7,
+      "move": [2, -1, 0],
+      "turn": [0, 0, -22],
+      "scale": 0.9
+    },
+    {
+      "seconds": 1.08,
+      "move": [7, 1, 0],
+      "turn": [0, 0, -90],
+      "scale": 0.73
+    },
+    {
+      "seconds": 1.6,
+      "move": [11, -10, 0],
+      "turn": [0, 0, -205],
+      "scale": 0.5
+    },
+    {
+      "seconds": 2.4,
+      "move": [15, -24, 0],
+      "turn": [0, 0, -340],
+      "scale": 0.01
+    }
+  ],
+  "parts": [
+    {
+      "shape": "ball",
+      "at": [0, 0, 10],
+      "size": [5, 4.4, 4.4],
+      "color": "#b50931",
+      "shine": 0.85,
+      "to": "#ff4a22"
+    },
+    {
+      "shape": "tube",
+      "line": [
+        [0, 3.8, 10],
+        [0, 5.2, 10],
+        [1.5, 6, 10]
+      ],
+      "radius": 0.39,
+      "color": "#3f973c"
+    },
+    {
+      "shape": "ball",
+      "at": [0, -1.7, 14.1],
+      "size": [0.68, 0.89, 0.2],
+      "color": "#241024",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [-1.8, 3.9, 11],
+      "size": [2.4, 0.58, 1.4],
+      "color": "#55a940",
+      "shine": 0.85,
+      "turn": [0, 0, 17]
+    },
+    {
+      "shape": "ball",
+      "at": [-1.68, 0.5, 14],
+      "size": [1.18, 1.35, 0.75],
+      "color": "#fff5cd",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [-1.4, 0.5, 14.7],
+      "size": [0.41, 0.53, 0.18],
+      "color": "#241024",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [1.8, 3.9, 11],
+      "size": [2.4, 0.58, 1.4],
+      "color": "#55a940",
+      "shine": 0.85,
+      "turn": [0, 0, -17]
+    },
+    {
+      "shape": "ball",
+      "at": [1.68, 0.5, 14],
+      "size": [1.18, 1.35, 0.75],
+      "color": "#fff5cd",
+      "shine": 0.85
+    },
+    {
+      "shape": "ball",
+      "at": [1.4, 0.5, 14.7],
+      "size": [0.41, 0.53, 0.18],
+      "color": "#241024",
+      "shine": 0.85
+    }
+  ],
+  "bends": [
+    {
+      "at": "nose",
+      "reach": [6, 6],
+      "size": 2.6
+    }
+  ],
+  "magic": [
+    {
+      "what": "heart",
+      "from": "forehead",
+      "area": 9,
+      "rate": 26,
+      "life": 0.65,
+      "size": 2.2,
+      "speed": 21,
+      "fall": 37,
+      "spread": 95,
+      "colors": [
+        "#ff3322",
+        "#ff6633"
+      ]
+    }
+  ]
+}

@@ -72,16 +72,28 @@ vec4 fours(uint at) { uvec2 w = kept[at]; return vec4(unpackHalf2x16(w.x), unpac
 
 #ifdef LIGHT
 // How light the middle of the first face is.
-MAIN(1)
+SHARED float parts[64];
+MAIN(64)
 {
     float sum = 0.0;
-    for (uint y = 88u; y < 176u; y += 8u)
-        for (uint x = 80u; x < 176u; x += 8u)
-            sum += dot(PIXEL(ivec2(int(x), int(ROW + y))).xyz, vec4(.3, .59, .11, 0.0).xyz);
-    room[OUT] = vec4(sum / 132.0, 0.0, 0.0, 0.0);
+    for (uint i = OWN; i < 132u; i += 64u) {
+        uint x = 80u + (i % 12u) * 8u, y = 88u + (i / 12u) * 8u;
+        sum += dot(PIXEL(ivec2(int(x), int(ROW + y))).xyz, vec4(.3, .59, .11, 0.0).xyz);
+    }
+    parts[OWN] = sum;
+    WAIT;
+    if (OWN == 0u) {
+        sum = 0.0;
+        for (uint k = 0u; k < 64u; ++k)
+            sum += parts[k];
+        room[OUT] = vec4(sum / 132.0, 0.0, 0.0, 0.0);
+    }
 }
 #elif defined(TOLD)
 // The points the expressions are read from, two rows: around their middle and at one size.
+SHARED vec2 pts[160];
+SHARED vec2 sums[64];
+SHARED float lens[64];
 vec2 told(uint i)
 {
     uint at = uint(fours(WEIGHTS + i / 4u)[i % 4u]) * 3u;
@@ -89,22 +101,46 @@ vec2 told(uint i)
 }
 vec2 placed(uint i, vec2 middle, float size)
 {
-    return i < SIZE ? (told(i) - middle) * size : vec2(0.0, 0.0);
+    return i < SIZE ? (pts[i] - middle) * size : vec2(0.0, 0.0);
 }
-MAIN(1)
+MAIN(64)
 {
-    vec2 middle = vec2(0.0, 0.0);
-    for (uint k = 0u; k < SIZE; ++k)
-        middle += told(k) / float(SIZE);
+    vec2 sum = vec2(0.0, 0.0);
+    for (uint k = OWN; k < SIZE; k += 64u) {
+        vec2 p_ = told(k);
+        pts[k] = p_;
+        sum += p_;
+    }
+    sums[OWN] = sum;
+    WAIT;
+    if (OWN == 0u) {
+        sum = vec2(0.0, 0.0);
+        for (uint k = 0u; k < 64u; ++k)
+            sum += sums[k];
+        sums[0] = sum / float(SIZE);
+    }
+    WAIT;
+    vec2 middle = sums[0];
     float reach = 0.0;
-    for (uint j = 0u; j < SIZE; ++j)
-        reach += length(told(j) - middle) / float(SIZE);
-    float size = toFloat(p[5].x) / max(reach, .001);
-    uint i = SLICE * 4u;
-    vec2 a = placed(i, middle, size), b = placed(i + 1u, middle, size), c = placed(i + 2u, middle, size),
-         d = placed(i + 3u, middle, size);
-    room[OUT + SLICE * 2u] = vec4(a.x, b.x, c.x, d.x);
-    room[OUT + SLICE * 2u + 1u] = vec4(a.y, b.y, c.y, d.y);
+    for (uint j = OWN; j < SIZE; j += 64u)
+        reach += length(pts[j] - middle);
+    lens[OWN] = reach;
+    WAIT;
+    if (OWN == 0u) {
+        reach = 0.0;
+        for (uint k = 0u; k < 64u; ++k)
+            reach += lens[k];
+        lens[0] = reach / float(SIZE);
+    }
+    WAIT;
+    if (OWN < OUT_S) {
+        float size = toFloat(p[5].x) / max(lens[0], .001);
+        uint i = OWN * 4u;
+        vec2 a = placed(i, middle, size), b = placed(i + 1u, middle, size), c = placed(i + 2u, middle, size),
+             d = placed(i + 3u, middle, size);
+        room[OUT + OWN * 2u] = vec4(a.x, b.x, c.x, d.x);
+        room[OUT + OWN * 2u + 1u] = vec4(a.y, b.y, c.y, d.y);
+    }
 }
 #elif defined(MEAN)
 // The mean of each slice. A group shares the work.
@@ -235,37 +271,20 @@ vec4 turn(uint s, uint i)
 // Mean and spread of all the numbers of one point.
 vec2 spread(uint i)
 {
-    float mean = 0.0, sum = 0.0, n = float(IN_S * 4u);
+    float mean = 0.0, sum = 0.0, inv = 1.0 / float(IN_S * 4u);
     for (uint k = 0u; k < IN_S; ++k)
-        mean += dot(room[IN + k * IN_W + i], vec4(1.0, 1.0, 1.0, 1.0)) / n;
+        mean += dot(room[IN + k * IN_W + i], vec4(1.0, 1.0, 1.0, 1.0));
+    mean *= inv;
     for (uint j = 0u; j < IN_S; ++j) {
         vec4 v = room[IN + j * IN_W + i] - mean;
-        sum += dot(v, v) / n;
+        sum += dot(v, v);
     }
-    return vec2(mean, 1.0 / sqrt(sum + toFloat(p[5].y)));
+    return vec2(mean, 1.0 / sqrt(sum * inv + toFloat(p[5].y)));
 }
-float normed(uint row, uint i)
-{
-    vec2 by = spread(min(row, IN_W - 1u));
-    return row < IN_W ? (turned(row, i) - by.x) * by.y : 0.0;
-}
-vec4 norm(uint s, uint i)
-{
-    vec4 v, scale, shift;
-    if (SIZE == 0u) {
-        vec2 by = spread(i);
-        v = (room[IN + s * IN_W + i] - by.x) * by.y;
-        scale = fours(WEIGHTS + s);
-        shift = fours(SLOPE + s);
-    } else {
-        uint row = s * 4u;
-        v = vec4(normed(row, i), normed(row + 1u, i), normed(row + 2u, i), normed(row + 3u, i));
-        float one = fours(WEIGHTS + i / 4u)[i % 4u], more = fours(SLOPE + i / 4u)[i % 4u];
-        scale = vec4(one, one, one, one);
-        shift = vec4(more, more, more, more);
-    }
-    return v * scale + shift;
-}
+#ifdef NORM
+SHARED float s_part[64];
+SHARED vec2 stats[4];
+#endif
 // What every kind ends with: what goes past it, then its curve.
 void finish(uint s, uint i, vec4 sum)
 {
@@ -294,22 +313,74 @@ void finish(uint s, uint i, vec4 sum)
         sum += past;
     room[OUT + s * plane + i] = sum;
 }
+#ifdef NORM
+MAIN(64)
+{
+    uint r = OWN >> 4u, lane = OWN & 15u, row = SLICE * 4u + r;
+    float inv = 1.0 / float(IN_S * 4u);
+    float m = 0.0;
+    if (SIZE != 0u && row < IN_W)
+        for (uint k = lane; k < IN_S; k += 16u)
+            m += dot(room[IN + k * IN_W + row], vec4(1.0, 1.0, 1.0, 1.0));
+    s_part[OWN] = m;
+    WAIT;
+    if (SIZE != 0u && lane == 0u) {
+        float total = 0.0;
+        for (uint k = 0u; k < 16u; ++k)
+            total += s_part[r * 16u + k];
+        stats[r].x = total * inv;
+    }
+    WAIT;
+    float mean = stats[r].x, v2 = 0.0;
+    if (SIZE != 0u && row < IN_W)
+        for (uint k = lane; k < IN_S; k += 16u) {
+            vec4 d = room[IN + k * IN_W + row] - mean;
+            v2 += dot(d, d);
+        }
+    s_part[OWN] = v2;
+    WAIT;
+    if (SIZE != 0u && lane == 0u) {
+        float total = 0.0;
+        for (uint k = 0u; k < 16u; ++k)
+            total += s_part[r * 16u + k];
+        stats[r].y = 1.0 / sqrt(total * inv + toFloat(p[5].y));
+    }
+    WAIT;
+    if (SIZE == 0u) {
+        if (ID < OUT_W) {
+            vec2 by = spread(ID);
+            for (uint s = 0u; s < OUT_S; ++s) {
+                vec4 v = (room[IN + s * IN_W + ID] - by.x) * by.y;
+                room[OUT + s * OUT_W + ID] = v * fours(WEIGHTS + s) + fours(SLOPE + s);
+            }
+        }
+    } else if (ID < OUT_W) {
+        uint base = SLICE * 4u;
+        vec4 v = vec4(
+            base < IN_W ? (turned(base, ID) - stats[0].x) * stats[0].y : 0.0,
+            base + 1u < IN_W ? (turned(base + 1u, ID) - stats[1].x) * stats[1].y : 0.0,
+            base + 2u < IN_W ? (turned(base + 2u, ID) - stats[2].x) * stats[2].y : 0.0,
+            base + 3u < IN_W ? (turned(base + 3u, ID) - stats[3].x) * stats[3].y : 0.0);
+        float one = fours(WEIGHTS + ID / 4u)[ID % 4u], more = fours(SLOPE + ID / 4u)[ID % 4u];
+        room[OUT + SLICE * OUT_W + ID] = v * vec4(one, one, one, one) + vec4(more, more, more, more);
+    }
+}
+#else
 MAIN(64)
 {
     // A group shares its slice, so that it reads each weight once for all of its points.
     if (ID < OUT_W * OUT_H)
 #if defined(POINTS)
         finish(SLICE, ID, points(SLICE, ID));
-#elif defined(TURN)
-        finish(SLICE, ID, turn(SLICE, ID));
-#elif defined(NORM)
-        room[OUT + SLICE * OUT_W + ID] = norm(SLICE, ID);
 #elif defined(RICH)
         finish(SLICE, ID, rich(SLICE, ID));
+#elif defined(TURN)
+        finish(SLICE, ID, turn(SLICE, ID));
 #elif defined(EACH) || defined(WIDE)
         finish(SLICE, ID, each(SLICE, ID));
 #else
         finish(SLICE, ID, around(SLICE, ID));
 #endif
 }
+#endif
 #endif

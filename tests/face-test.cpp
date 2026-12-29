@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <QPainter>
 // The face filter in an isolated libobs, on a drawn head. Parts, to run side by side:
 //   looks [1/3]   each look against its saved picture, and what it may not touch; or a part of them
 //   looks DIR     saves the pictures
@@ -211,6 +212,62 @@ static void settle()
     }
 }
 
+static void test_effects(const char *folder)
+{
+    scripted();
+    open();
+    obs_source_inc_showing(camera);
+    fixture::Head head;
+    head.cy = .61f;
+    head.scale = 15;
+    auto raw = pose(head);
+    check(says(ask(R"({"op":"play","effect":"none"})"), "invalid") && !filter(), "unknown effect changes nothing");
+    check(says(ask(R"({"op":"play","effect":"bonk","speed":0})"), "invalid") && !filter(), "bad speed");
+    check(says(ask(R"({"op":"play","art":"{}"})"), "invalid") && !filter(), "invalid art");
+    check(says(ask(R"({"op":"play","look":"cat"})"), "invalid") && !filter(), "no endless effect");
+    check(says(ask(R"({"op":"check","requireEffect":true,"layers":[{"look":"cat"}]})"), "invalid"), "no endless draft");
+    check(says(put("shades"), "ready"), "persistent look");
+    check(says(ask(R"({"op":"play","effect":"bonk","speed":200})"), "ready"), "speed");
+    now += 1300000000;
+    auto status = ask(R"({"op":"status"})");
+    check(!says(status, "bonk") && says(status, "shades"), "the timer belongs to OBS");
+    check(says(ask(R"({"op":"play","effect":"pie"})"), "pie"), "play again");
+    check(says(ask(R"({"op":"play","effect":"bonk","speed":401})"), "invalid"), "bad replacement");
+    check(says(ask(R"({"op":"status"})"), "pie"), "failed play preserves the previous effect");
+    status = ask(R"({"op":"stop"})");
+    check(!says(status, "pie") && says(status, "shades"), "stop leaves looks alone");
+    ask(R"({"op":"off"})");
+    constexpr unsigned side = 240, frames = 6;
+    std::vector<uint32_t> strip(side * frames * side * std::size(face::effects));
+    unsigned row = 0;
+    for (auto &entry : face::effects) {
+        auto answer = ask(std::string(R"({"op":"play","effect":")") + entry.id + R"("})");
+        if (!says(answer, "ready"))
+            printf("%s: %s\n", entry.id, answer.c_str());
+        check(says(answer, "ready"), entry.id);
+        unsigned previous = 0, col = 0;
+        for (unsigned frameNumber : {10, 16, 20, 25, 37, 53}) {
+            run(frameNumber - previous);
+            previous = frameNumber;
+            auto pixels = frame();
+            if (frameNumber == 25)
+                check(pixels != raw, "visible on impact");
+            for (unsigned y = 0; y < side; ++y)
+                for (unsigned x = 0; x < side; ++x)
+                    strip[(row * side + y) * frames * side + col * side + x] = pixels[(y * 3) * w + (w - side * 3) / 2 + x * 3];
+            ++col;
+        }
+        ++row;
+        now += 1000000000;
+        frame();
+        check(filter()->layers.empty() && !says(ask(R"({"op":"status"})"), entry.id), "effect leaves once");
+    }
+    if (folder)
+        write(std::string(folder) + "/effects.ppm", strip, side * frames, side * row);
+    obs_source_dec_showing(camera);
+}
+
+
 static void test_life()
 {
     scripted();
@@ -222,6 +279,42 @@ static void test_life()
     auto raw = pose(head);
     check(frame() == raw && !obs_source_filter_count(camera), "nothing on the camera");
 
+    check(says(ask(R"({"op":"set","layers":[{"look":"cat"},{"look":"shades","seconds":9}],"faces":2})"), "ready"), "wear two looks");
+    {
+        auto props = obs_source_properties(filter()->self);
+        check(obs_properties_get(props, "gallery") && obs_properties_get(props, "clear") && !obs_properties_get(props, "pick"), "controls in OBS");
+        obs_properties_destroy(props);
+        auto saved = obs_save_source(camera);
+        obs_data_set_string(saved, "name", "Reloaded");
+        obs_data_erase(saved, "uuid");
+        auto loaded = obs_load_source(saved);
+        obs_data_release(saved);
+        check(loaded, "load the scene");
+        obs_wait_for_destroy_queue();
+        auto child = obs_source_get_filter_by_name(loaded, face::title);
+        check(child, "filter kept in collection");
+        auto &copy = *static_cast<face::Filter *>(obs_obj_get_data(child));
+        for (unsigned i = 0; i < 500; ++i) {
+            {
+                std::lock_guard guard(copy.lock);
+                if (!copy.pending)
+                    break;
+            }
+            os_sleep_ms(2);
+        }
+        {
+            std::lock_guard guard(copy.lock);
+            auto &restored = copy.wanted;
+            if (restored.layers.empty())
+                printf("restore: pending %d restoring %d leaving %d error %s\n", copy.pending, copy.restoring, copy.leaving, copy.error.c_str());
+            check(restored.faces == 2 && restored.layers.size() == 1 && restored.layers.front().key == "cat", "only lasting looks return");
+        }
+        obs_source_release(child);
+        obs_source_release(loaded);
+    }
+    check(says(ask(R"({"op":"next","group":"animals"})"), "shades"), "stepping leaves timers alone");
+    check(says(ask(R"({"op":"next","group":"missing"})"), "invalid"), "bad group refused");
+    ask(R"({"op":"off"})");
     check(says(ask(R"({"op":"watch"})"), "\"ready\"") && obs_source_filter_count(camera) == 1, "a look at the camera itself");
     frame();
     now += 2000000000ull;
@@ -337,7 +430,9 @@ static void test_life()
         auto saved = obs_save_source(camera);
         std::string text = obs_data_get_json(saved);
         obs_data_release(saved);
-        check(!says(text, "cat") && !says(text, "layers"), "the scene collection learns nothing");
+        check(says(text, "cat") && says(text, "layers"), "OBS keeps the look");
+        for (auto word : {"points", "scores", "pixels", "rgba", "yaw", "workerUs", "events"})
+            check(!says(text, word), "no tracking data or subscriptions in the collection");
     }
 
     check(says(ask(R"({"op":"set","quality":"unknown","layers":[]})"), "invalid"), "refuse an unknown quality");
@@ -597,6 +692,7 @@ static void test_long(unsigned pictures)
 
 #include "bench.h"
 #include "author.h"
+#include "library-test.h"
 #include "latency.h"
 #include "camera.h"
 #include "clip.h"
@@ -847,6 +943,29 @@ static void test_people(const char *folder)
     test_room(card);
 }
 
+// The release SDK has no renderer. Build this sheet with libobs and ship it in the module.
+static void thumbnails(const char *file)
+{
+    open();
+    constexpr int columns = 8, side = face::tile;
+    constexpr int count = int(std::size(face::looks) + std::size(face::effects));
+    QImage sheet(columns * side, ((count + columns - 1) / columns) * side, QImage::Format_RGB32);
+    sheet.fill(Qt::black);
+    QPainter painter(&sheet);
+    int index = 0;
+    auto draw = [&](const face::Drawn &entry) {
+        auto image = face::thumbnail(face::design(face::Json::parse(entry.text), {}, {}, -1));
+        painter.drawImage(index % columns * side, index / columns * side, image);
+        ++index;
+    };
+    for (auto &look : face::looks)
+        draw(look);
+    for (auto &effect : face::effects)
+        draw(effect);
+    painter.end();
+    check(sheet.save(QString::fromUtf8(file)), "write gallery previews");
+}
+
 int main(int argc, char **argv)
 {
     std::string part = argc > 1 ? argv[1] : "";
@@ -865,10 +984,16 @@ int main(int argc, char **argv)
     if (part == "bench")
         return bench(argc - 2, argv + 2);
     Isolated obs(30);
-    if (part == "looks")
+    if (part == "thumbnails" && argc == 3)
+        thumbnails(argv[2]);
+    else if (part == "looks")
         test_looks(argc > 2 ? argv[2] : nullptr);
+    else if (part == "library")
+        test_library();
     else if (part == "life")
         test_life();
+    else if (part == "effects")
+        test_effects(argc > 2 ? argv[2] : nullptr);
     else if (part == "card")
         test_card();
     else if (part == "people")

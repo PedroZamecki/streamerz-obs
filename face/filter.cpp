@@ -8,7 +8,9 @@
 #include "inference.h"
 #include "looks.h"
 #include "preview.h"
+#include "thumbnail.h"
 #include "../src/memory.h"
+#include <obs-frontend-api.h>
 #include <obs-websocket-api.h>
 #include <util/platform.h>
 #ifdef __GLIBC__
@@ -16,12 +18,16 @@
 #endif
 
 OBS_DECLARE_MODULE()
+#include "lang.h"
 
 namespace face
 {
 constexpr char id[] = "streamerz_face", title[] = "Streamerz face filters";
 constexpr unsigned found_event = Count, lost_event = Count + 1, events_all = (1u << (Count + 2)) - 1, most_layers = 12;
 static obs_websocket_vendor vendor;
+static void refresh_gallery(bool reload = false);
+static void open_gallery(obs_source_t *source);
+static void close_gallery();
 static Factory factory = cpu_tracker;
 static bool on_card = true;
 // Tests move the time by hand, and tick when they draw.
@@ -36,6 +42,12 @@ static void (*emit)(const char *source, const char *what) = [](const char *sourc
     obs_websocket_vendor_emit_event(vendor, what, event);
     obs_data_release(event);
 };
+// A design came or went: the open dock and Streamerz read the list again.
+static void gallery_changed()
+{
+    refresh_gallery(true);
+    emit("", "gallery");
+}
 
 // What was asked for. Read by the graphics thread when it can, never waited for.
 struct Wanted {
@@ -68,8 +80,14 @@ struct Filter {
     obs_source_t *self;
     std::mutex lock;
     Wanted wanted;
-    bool fresh = false;
+    bool fresh = false, restoring = false;
+    unsigned pending = 0;
+    std::string error;
     Told told;
+    // The camera it is on, and its shortcuts there: the fixed ones, and one for each imported effect (standalone.h).
+    obs_source_t *keysOn = nullptr;
+    std::vector<obs_hotkey_id> keys;
+    std::map<std::string, obs_hotkey_id> shots;
     // A filter that is only there to measure goes by itself. One that left the camera can't take a request any more.
     uint64_t stays = 0;
     bool transient = false, leaving = false;
@@ -202,7 +220,7 @@ struct Filter {
             fresh = false;
             auto next = wanted.layers;
             for (auto &l : layers)
-                if (std::none_of(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; })) {
+                if (!l.started && std::none_of(next.begin(), next.end(), [&](auto &n) { return n.key == l.key; })) {
                     next.push_back(l);
                     next.back().left = l.left ? l.left : now;
                 }
@@ -219,10 +237,13 @@ struct Filter {
             retry = delay = 0;
             told.retrying = false;
         }
-        for (auto &l : layers)
+        for (auto &l : layers) {
+            if (l.started)
+                l.elapsed = float(double(now > l.started ? now - l.started : 0) * 1e-9) * l.speed;
             if (!l.left && l.end && now >= l.end)
                 l.left = now;
-        layers.erase(std::remove_if(layers.begin(), layers.end(), [&](auto &l) { return l.left && now - l.left > 300000000; }), layers.end());
+        }
+        layers.erase(std::remove_if(layers.begin(), layers.end(), [&](auto &l) { return l.left && (l.started || now - l.left > 300000000); }), layers.end());
         // A tone fades by its layer's name: forget those that are gone.
         for (auto it = tones.begin(); it != tones.end();)
             it = std::any_of(layers.begin(), layers.end(), [&](auto &l) { return l.key == it->first; }) ? std::next(it) : tones.erase(it);
@@ -265,7 +286,7 @@ struct Filter {
             worn = now;
         const bool hidden = !obs_source_enabled(self) || !parent || !obs_source_showing(parent) || now > last + 500000000;
         const bool keep = !hidden && holds(now);
-        if ((worker || full) && (hidden || (layers.empty() && !events && (worker || !keep)))) {
+        if ((worker || full || colored || behind.active()) && (hidden || (layers.empty() && !events && (worker || !keep)))) {
             obs_enter_graphics();
             stop(keep);
             obs_leave_graphics();
@@ -630,11 +651,46 @@ struct Filter {
         auto &tone = effects.tone;
         auto &pass = effects.pass;
         auto &back = effects.back;
+        if (!hides && !back && behind.active())
+            behind.clear();
+        if (!follow && !holds(now) && worker) {
+            obs_queue_task(OBS_TASK_DESTROY, end, worker.release(), false);
+            capture.clear();
+            for (auto &one : answers)
+                one = {};
+            shown = {};
+            told.costUs = told.hz = told.faces = 0;
+        }
         const bool there = std::any_of(shown.begin(), shown.end(), [](auto &f) { return f.here.value > 0; });
         passed = !pass ? 0 : passed ? passed : now;
         if (!sample && !there && !tone && !pass && !depth && !back) {
             displayed = 0;
             return plain();
+        }
+        bool needsImage = false;
+        if (there)
+            for (auto &l : layers)
+                if (!l.look->bends.empty() || !l.look->paint[1].rgba.empty() || !l.look->paint[2].rgba.empty()) {
+                    needsImage = true;
+                    break;
+                }
+        if (!image && !hold && !keeps && !tone && !pass && !back && !needsImage) {
+            if (colored) {
+                gs_texrender_destroy(colored);
+                colored = nullptr;
+            }
+            if (layers.empty() && !events)
+                return plain();
+            if (!scene.ready()) {
+                fail(now);
+                return instead();
+            }
+            plain();
+            if (there) {
+                scene.update(layers, shown, dt);
+                scene.draw(nullptr, float(w), float(h), shown, layers, light);
+            }
+            return;
         }
         if (!image)
             image = render(full, w, h, [&] { plain(); });
@@ -647,34 +703,52 @@ struct Filter {
         if (hold)
             image = gs_texrender_get_texture(history[slot - 1]);
         auto raw = image;
-        if (tone || pass) {
+        const bool directTone = (tone || pass) && !back && !needsImage;
+        if ((tone || pass) && !directTone) {
             image = render(colored, w, h, [&] { scene.toned(raw, tone, pass, double(now - passed) * 1e-9); });
             if (!image) {
                 fail(now);
                 return instead();
             }
-        }
-        if (back) {
-            image = behind.draw(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0);
-            if (!image) {
-                fail(now);
-                return;
-            }
+        } else if (colored) {
+            gs_texrender_destroy(colored);
+            colored = nullptr;
         }
         if (there)
             scene.update(layers, shown, dt);
-        gs_blend_state_push();
-        if (back)
-            gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-        sprite(image, w, h);
-        gs_blend_state_pop();
+        if (back && !needsImage) {
+            if (!behind.draw_direct(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0)) {
+                fail(now);
+                return;
+            }
+        } else {
+            if (back) {
+                image = behind.draw(scene, raw, image, w, h, back, now, showAt, quality == Quality::Lightest ? 15 : 0);
+                if (!image) {
+                    fail(now);
+                    return;
+                }
+            }
+            if (directTone) {
+                scene.toned(raw, tone, pass, double(now - passed) * 1e-9);
+            } else {
+                gs_blend_state_push();
+                if (back)
+                    gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+                sprite(image, w, h);
+                gs_blend_state_pop();
+            }
+        }
         if (there)
             scene.draw(image, float(w), float(h), shown, layers, light);
     }
 };
 } // namespace face
 
+#include "library.h"
 #include "requests.h"
+#include "standalone.h"
+#include "gallery.h"
 
 const char *obs_module_name()
 {
@@ -686,12 +760,16 @@ bool obs_module_load()
     obs_source_info info{};
     info.id = face::id;
     info.type = OBS_SOURCE_TYPE_FILTER;
-    // Only made by a request: nothing for the list of filters in OBS.
-    info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED;
-    info.get_name = [](void *) -> const char * { return face::title; };
-    info.create = [](obs_data_t *, obs_source_t *s) -> void * {
+    info.output_flags = OBS_SOURCE_VIDEO;
+    info.get_properties = face::properties;
+    info.save = face::save_filter;
+    info.get_name = [](void *) -> const char * { return obs_module_text("Title"); };
+    info.create = [](obs_data_t *settings, obs_source_t *s) -> void * {
         auto f = new face::Filter(s);
         proc_handler_add(obs_source_get_proc_handler(s), "void face_control(ptr request)", face::control, f);
+        signal_handler_connect(obs_source_get_signal_handler(s), "enable", [](void *, calldata_t *) { face::refresh_gallery(); }, nullptr);
+        if (obs_data_has_user_value(settings, "layers"))
+            face::change(*f, "restore", settings);
         return f;
     };
     info.filter_video = [](void *data, obs_source_frame *frame) {
@@ -703,19 +781,34 @@ bool obs_module_load()
             static_cast<face::Filter *>(data)->tick();
     };
     info.video_render = [](void *data, gs_effect_t *) { static_cast<face::Filter *>(data)->draw(); };
-    info.filter_remove = [](void *data, obs_source_t *parent) { static_cast<face::Filter *>(data)->removed(parent); };
+    info.filter_add = [](void *data, obs_source_t *parent) {
+        face::shortcuts(*static_cast<face::Filter *>(data), parent);
+        face::refresh_gallery();
+    };
+    info.filter_remove = [](void *data, obs_source_t *parent) {
+        auto f = static_cast<face::Filter *>(data);
+        face::no_shortcuts(*f);
+        f->removed(parent);
+        face::refresh_gallery();
+    };
     info.destroy = [](void *data) {
         auto f = static_cast<face::Filter *>(data);
+        face::no_shortcuts(*f);
         obs_enter_graphics();
         f->stop();
         obs_leave_graphics();
         delete f;
     };
     obs_register_source(&info);
+    // Before OBS loads a scene: the shortcuts of imported effects must be there to get their keys back. What a crash
+    // left is put right on the way, and deleted on OBS's own thread for that.
+    face::imported();
+    obs_queue_task(OBS_TASK_DESTROY, [](void *) { face::sweep(); }, nullptr, false);
     return true;
 }
 void obs_module_unload()
 {
+    face::close_gallery();
     obs_enter_graphics();
     face::stop_trying();
     face::Scene::forget();
@@ -723,6 +816,7 @@ void obs_module_unload()
 }
 void obs_module_post_load()
 {
+    face::register_gallery();
     face::vendor = obs_websocket_register_vendor("streamerz-face");
     if (!face::vendor || !obs_websocket_vendor_register_request(face::vendor, "filter", face::request, nullptr))
         blog(LOG_WARNING, "Streamerz face filters could not register with obs-websocket");

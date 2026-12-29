@@ -120,6 +120,8 @@ struct Look {
     bool fit = false;
     Mesh solid, clear;
     Animation animation;
+    float duration = 0, impact = 0;
+    bool stars = false;
     float reach = 0; // the farthest of them from the anchor
     std::array<Canvas, 3> paint{Canvas(2), Canvas(4), Canvas(2)}; // tint, cover, soften
     std::vector<Bend> bends;

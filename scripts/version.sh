@@ -8,10 +8,20 @@ subjects=$(git log --no-merges --format=%s "$last..HEAD")
 IFS=. read -r major minor patch <<V
 ${last#v}
 V
+next=
 if printf '%s\n' "$subjects" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
-  echo "$((major + 1)).0.0"
+  next="$((major + 1)).0.0"
 elif printf '%s\n' "$subjects" | grep -qE '^feat(\([^)]*\))?:'; then
-  echo "$major.$((minor + 1)).0"
+  next="$major.$((minor + 1)).0"
 elif printf '%s\n' "$subjects" | grep -qE '^(fix|perf)(\([^)]*\))?:'; then
-  echo "$major.$minor.$((patch + 1))"
+  next="$major.$minor.$((patch + 1))"
 fi
+# A version chosen by hand wins over the commit types, until that version has been released.
+if [ -n "$next" ] && [ -f scripts/next-version ]; then
+  pinned=$(cat scripts/next-version)
+  if [ "$pinned" != "${last#v}" ] &&
+     [ "$(printf '%s\n' "${last#v}" "$pinned" | sort -V | tail -n1)" = "$pinned" ]; then
+    next=$pinned
+  fi
+fi
+[ -z "$next" ] || echo "$next"
