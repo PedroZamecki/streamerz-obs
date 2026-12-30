@@ -41,6 +41,11 @@ bool obs_module_load()
 void obs_module_post_load()
 {
     auto vendor = obs_websocket_register_vendor("streamerz");
+    if (!vendor) {
+        blog(LOG_WARNING, "Streamerz %s (%s) could not register its vendor with obs-websocket",
+             STREAMERZ_RELEASE, STREAMERZ_BUILD);
+        return;
+    }
     streamerz::output_events(vendor);
     const struct {
         const char *name;
@@ -66,11 +71,15 @@ void obs_module_post_load()
         {"vertical_transition_remove", streamerz::vertical_transition_remove, nullptr},
         {"vertical_transition_scene", streamerz::vertical_transition_scene, nullptr},
     };
-    bool ok = vendor != nullptr;
-    for (const auto &r : requests)
-        ok = ok && obs_websocket_vendor_register_request(vendor, r.name, r.answer, r.param);
-    if (!ok)
-        blog(LOG_WARNING, "Streamerz could not register with obs-websocket");
+    for (const auto &r : requests) {
+        if (!obs_websocket_vendor_register_request(vendor, r.name, r.answer, r.param)) {
+            blog(LOG_WARNING, "Streamerz %s (%s) stopped registering requests at %s",
+                 STREAMERZ_RELEASE, STREAMERZ_BUILD, r.name);
+            return;
+        }
+    }
+    blog(LOG_INFO, "Streamerz %s (%s) registered with obs-websocket, protocol %d",
+         STREAMERZ_RELEASE, STREAMERZ_BUILD, streamerz::VERSION);
 }
 
 void obs_module_unload()

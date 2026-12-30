@@ -31,6 +31,13 @@ By hand, with OBS closed, put the file of the [latest release](../../releases/la
 
 To remove it, close OBS and delete the `streamerz-obs` folder. Links already written stay in OBS.
 
+## Troubleshooting
+
+In OBS, open **Help > Log Files > View Current Log** and search for Streamerz. The startup line gives
+the release, build and protocol, or says where registration stopped. In Streamerz, select **OBS** and
+**Everything** on the Log page for request times and results. No scene settings or pictures are included
+in these entries.
+
 ## Build
 
 You need CMake, a C++17 compiler and Qt 6 (OBS's own version or older).
